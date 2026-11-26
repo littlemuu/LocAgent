@@ -17,7 +17,7 @@ from phase6_ledger import NANO, Phase6Ledger
 from phase6_repair import HISTORY, HOLDOUT, IDS_SHA, PUBLIC_SHA, verified_bytes
 from scope import check_credentials
 from session import Transport
-from session_store import writer
+from session_store import records, safe, writer
 
 ROOT = HOME.parent
 LOCBENCH = ROOT / "locbench-task-independent-20261118"
@@ -64,8 +64,10 @@ def public_tasks():
 
 class LocatorTransport:
     """Apply the same input ceiling to every arm immediately before provider dispatch."""
-    def __init__(self, wire, budget):
+    def __init__(self, wire, budget, replies=None, requests=None):
         self.wire, self.budget = wire, budget
+        self.replies = replies or {}
+        self.requests = requests or {}
         self.records = wire.records
         self.compressions = 0
         self.context_stop = False
@@ -80,6 +82,11 @@ class LocatorTransport:
             body, size = self.budget.prepare(body, self.event)
             if size > self.budget.tokens:  # The no-compression arm must respect the same ceiling.
                 raise ContextLimit("Uncompressed input exceeds budget")
+            step = len(self.records) + 1
+            if step in self.replies:
+                if safe(body, self.wire.log.secrets) != self.requests[step]:
+                    raise RuntimeError("Cannot replay a different model request")
+                self.wire.pending = self.replies[step]
             self.event("request", body=body)
             reply = self.wire.exchange(body)
         except ContextLimit:
@@ -105,6 +112,11 @@ def run_task(job):
     key = dotenv_values(args.credentials, interpolate=False).get("DEEPSEEK_API_KEY")
     if not key or any(c.isspace() for c in key):
         raise ValueError("Invalid credential file")
+    directory = args.output / task.dataset / task.ident
+    def prediction(tokens, arm):
+        return directory / str(tokens) / arm / "prediction.json"
+    if all(prediction(n, a).is_file() for n, a in MATRIX):
+        return [json.loads(prediction(n, a).read_bytes()) for n, a in MATRIX]
     snapshot = Snapshot(task.source, list(task.hashes))
     if dict(snapshot.hashes) != task.hashes:
         raise ValueError(f"Source hash mismatch for {task.ident}")
@@ -118,11 +130,20 @@ def run_task(job):
     for tokens, arm in MATRIX[shift:] + MATRIX[:shift]:
         case = args.output / task.dataset / task.ident / str(tokens) / arm
         sid = f"{task.dataset}:{task.ident}:{tokens}:{arm}"
-        with writer(case / "session.jsonl", new=True, secrets=(key,)) as log:
+        dest = prediction(tokens, arm)
+        if dest.is_file():
+            results.append(json.loads(dest.read_bytes()))
+            continue
+        path = case / "session.jsonl"
+        existing = list(records(path)) if path.exists() else []
+        replies = {r["step"]: r for r in existing if r["event"] == "provider_reply"}
+        requests = {r["step"]: r["body"] for r in existing if r["event"] == "request"}
+        attempt = "locator" if not existing else f"locator-resume-{len(existing)}"
+        with writer(path, new=not path.exists(), secrets=(key,)) as log:
             wire = Transport(log, dict(scripted=False, session_id=sid), key, ledger, 0, None)
-            transport = LocatorTransport(wire, Budget(counter, arm, tokens, args.keep_turns))
+            transport = LocatorTransport(wire, Budget(counter, arm, tokens, args.keep_turns), replies, requests)
             # Same read-only entry as the original Verified D and Loc-Bench B.
-            outcome = run(issue=task.issue, output=case / "locator", transport=transport, locator=retriever)
+            outcome = run(issue=task.issue, output=case / attempt, transport=transport, locator=retriever)
             if transport.fatal or ledger.read()["stopped"]:
                 raise RuntimeError(f"Stopped at {sid}: {transport.fatal or 'ledger stopped'}")
             status = "context_limit" if transport.context_stop else outcome["status"]
@@ -198,6 +219,7 @@ def main():
     p.add_argument("--credentials", type=Path, required=True, help="Regular 0600 dotenv file")
     p.add_argument("--limit-cny", type=float, required=True, help="Confirmed ceiling across both datasets")
     p.add_argument("--output", type=Path, required=True, help="New results directory")
+    p.add_argument("--resume", action="store_true", help="Continue in the same directory and ledger")
     p.add_argument("--tokenizer", help="Local tokenizer directory for the frozen model")
     p.add_argument("--keep-turns", type=int, default=1)
     args = p.parse_args()
@@ -211,7 +233,9 @@ def main():
         p.error("Missing frozen local scoring inputs")
     tasks = public_tasks()
     args.output = args.output.resolve()
-    args.output.mkdir(parents=True, exist_ok=False)
+    if args.resume and not (args.output / "ledger.json").is_file():
+        p.error("--resume requires the original ledger")
+    args.output.mkdir(parents=True, exist_ok=args.resume)
     Phase6Ledger(args.output / "ledger.json", args.limit_cny)
     rows = []
     # The SDK retains registered tools. Exit the worker after each six-way pair set.

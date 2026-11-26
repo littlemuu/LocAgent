@@ -51,7 +51,7 @@ class Transport:
         account = self.config["session_id"]
         calls = self.ledger.read()["calls"]
         tag = f"{account}:{self.step}"
-        prior = next((c for c in calls if c["context"] == tag), None)
+        prior = next((c for c in calls if c["context"] == tag and c["status"] != "not_sent"), None)
         if prior:
             if not self.pending or self.pending["sequence"] != prior["sequence"]:
                 raise RuntimeError("Missing confirmed reply. Reconcile the reserved request before continuing.")

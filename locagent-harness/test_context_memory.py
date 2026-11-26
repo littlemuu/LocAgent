@@ -211,3 +211,31 @@ def test_uncompressed_locator_stops_before_dispatch(tmp_path):
         with pytest.raises(ContextLimit):
             transport.exchange(dict(messages=messages(), tools=[]))
         assert transport.context_stop and not transport.records
+
+
+def test_localization_resume_uses_recorded_reply_once(tmp_path):
+    from copy import deepcopy
+    from eval_context_memory import LocatorTransport
+    from phase6_ledger import Phase6Ledger
+
+    ledger = Phase6Ledger(tmp_path / "ledger.json", 15)
+    body = dict(messages=messages(), tools=[])
+    call = ledger.reserve(100, 32, "case:1")
+    usage = dict(prompt_tokens=20, completion_tokens=4, total_tokens=24,
+                 prompt_cache_hit_tokens=10, prompt_cache_miss_tokens=10)
+    raw = dict(model="fixture", usage=usage)
+    original = ledger.settle(call["sequence"], raw, 1)
+    reply = dict(sequence=call["sequence"], body=raw, elapsed=1)
+    with writer(path_for(tmp_path, "replay"), new=True) as log:
+        def replay():
+            wire = session.Transport(log, dict(session_id="case", scripted=False), None, ledger, 0, None)
+            return LocatorTransport(wire, Budget(Count(), "none", 16384, 1), {1: reply}, {1: body})
+
+        transport = replay()
+        assert transport.exchange(body) == raw
+        assert transport.records == [original]
+        changed = deepcopy(body)
+        changed["messages"][1]["content"] = "changed task"
+        with pytest.raises(RuntimeError, match="different model request"):
+            replay().exchange(changed)
+        assert len(ledger.read()["calls"]) == 1
