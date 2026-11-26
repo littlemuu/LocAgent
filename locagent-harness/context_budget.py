@@ -1,0 +1,150 @@
+"""Count the outgoing chat, then compact whole historical tool-call groups."""
+import json
+import re
+
+from context import WINDOW
+
+
+def packed(value):
+    return json.dumps(value, ensure_ascii=False, separators=(",", ":"))
+
+
+class Counter:
+    def __init__(self, model, tokenizer=None):
+        self.model = model
+        # Use locally provisioned model assets. Never download model code.
+        try:
+            from transformers import AutoTokenizer
+            native = AutoTokenizer.from_pretrained(tokenizer or model, local_files_only=True,
+                                                   trust_remote_code=False)
+            if native.chat_template and "tools" in native.get_chat_template(tools=[{}]):
+                self.native = native
+                self.source = f"model_chat_template:{tokenizer or model}"
+                return
+        except (ImportError, ValueError, OSError):
+            pass
+        self._fallback(model)
+
+    def _fallback(self, model):
+        import tiktoken
+        self.native = None
+        try:
+            self.encoding = tiktoken.encoding_for_model(model)
+        except KeyError:
+            self.encoding = tiktoken.get_encoding("cl100k_base")
+        self.source = f"approx:tiktoken:{self.encoding.name}"
+
+    def __call__(self, body):
+        if self.native is not None:
+            from jinja2 import TemplateError
+            try:
+                messages = []
+                for message in body["messages"]:
+                    if message.get("tool_calls"):
+                        calls = []
+                        for call in message["tool_calls"]:
+                            fn = dict(call["function"])
+                            if isinstance(fn["arguments"], str):
+                                fn["arguments"] = json.loads(fn["arguments"])
+                            calls.append(dict(call, function=fn))
+                        message = dict(message, tool_calls=calls)
+                    messages.append(message)
+                ids = self.native.apply_chat_template(messages, tools=body["tools"],
+                                                      add_generation_prompt=True, tokenize=True,
+                                                      return_dict=False)
+                return len(ids)
+            except (TemplateError, ValueError, TypeError, KeyError):
+                self._fallback(self.model)
+        return len(self.encoding.encode_ordinary(packed([body["messages"], body["tools"]])))
+
+
+KEY = re.compile(r'error|fail|exception|traceback|assert|warning|\b(?:def|class)\s|\.py:\d', re.I)
+
+
+def excerpt(text, size):
+    # Tool messages often contain JSON-escaped multiline stdout.
+    lines = text.replace("\\n", "\n").splitlines()
+    keys = [line.strip()[:140] for line in lines if KEY.search(line)][:3]
+    return "\n".join([text[:size], "[truncated]", *keys, text[-size:]])
+
+
+class Truncate:
+    def tool(self, content):
+        return excerpt(content, 256)
+
+    def history(self, messages):
+        return "[Earlier turns truncated]\n" + excerpt(packed(messages), 160)
+
+
+class Summarize:
+    """Local extractive summary. No extra model request or accounting ambiguity."""
+    def tool(self, content):
+        return "[Extractive tool summary]\n" + excerpt(content, 100)
+
+    def history(self, messages):
+        facts = []
+        for msg in messages:
+            for call in msg.get("tool_calls", []):
+                fn = call["function"]
+                facts.append(fn["name"] + " " + fn["arguments"][:100])
+            if msg.get("content"):
+                lines = msg["content"].replace("\\n", "\n").splitlines()
+                facts.append(next((line for line in lines if KEY.search(line)), lines[0])[:140])
+        return "[Earlier turns summarized]\n" + "\n".join(facts[:3] + facts[3:][-4:])
+
+
+STRATEGIES = {"truncate": Truncate, "summarize": Summarize}
+
+
+class ContextLimit(ValueError):
+    pass
+
+
+class Budget:
+    def __init__(self, counter, strategy="truncate", tokens=WINDOW * 3 // 4, keep=3):
+        if not 0 < tokens <= WINDOW or keep < 1:
+            raise ValueError("Expected positive context budget and keep-turns")
+        self.count, self.tokens, self.keep = counter, tokens, keep
+        self.strategy = None if strategy == "none" else STRATEGIES[strategy]()
+
+    def prepare(self, body, event):
+        messages = list(body["messages"])
+        body = dict(body, messages=messages)
+        count = self.count(body)
+        if self.strategy and count > self.tokens:
+            turns = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
+            end = turns[-self.keep] if len(turns) >= self.keep else 0
+            def replace(start, stop, replacement):
+                nonlocal count
+                old = messages[start:stop]
+                messages[start:stop] = [replacement]
+                after = self.count(body)
+                if after >= count:
+                    messages[start:start + 1] = old
+                    return
+                event("compression", before_tokens=count, after_tokens=after,
+                      message_types=sorted({m["role"] for m in old}),
+                      tokenizer=self.count.source)
+                count = after
+
+            for i in range(2, end):
+                msg = messages[i]
+                if msg["role"] == "tool":
+                    replace(i, i+1, dict(msg, content=self.strategy.tool(msg["content"])))
+                if count <= self.tokens:
+                    break
+            if count > self.tokens and end > 2:
+                # Protect any additional system instructions as well as the initial task.
+                start = end
+                for i in reversed(range(2, end)):
+                    if messages[i]["role"] == "system":
+                        start = i
+                    elif i == 2 or messages[i-1]["role"] == "system":
+                        group = messages[i:start]
+                        replace(i, start, dict(role="user", content=self.strategy.history(group)))
+                        if count <= self.tokens:
+                            break
+        event("token_count", input_tokens=count, budget=self.tokens, tokenizer=self.count.source)
+        if self.strategy and count > self.tokens:
+            raise ContextLimit("Protected context exceeds token budget")
+        return body, count

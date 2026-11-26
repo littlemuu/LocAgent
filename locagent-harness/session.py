@@ -1,0 +1,236 @@
+"""Start, resume or replay a durable self-written harness session."""
+import argparse
+import json
+import math
+import signal
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from time import monotonic
+from uuid import uuid4
+
+from bindings import CONFIG, HOME, DockerSandbox, image_name, inspect_image
+from context import WINDOW
+from context_budget import Budget, Counter, STRATEGIES, ContextLimit
+from locagent_e2e.common import encoded
+from loop import Tools, run
+from phase6_ledger import Phase6Ledger
+from retrieval import Locator
+from run import development, scripted
+from scope import PRIMARY, BACKUP, check_credentials, require_cloud
+from session_store import path_for, records, safe, writer
+
+RUNS = HOME / "runs"
+
+
+class Transport:
+    """Persist a provider reply before settlement, recover it without another POST."""
+    def __init__(self, journal, config, key, ledger, step, pending):
+        self.log, self.config, self.key, self.ledger = journal, config, key, ledger
+        self.records = []
+        self.step, self.pending = step, pending
+        self.probe = scripted() if config["scripted"] else None
+        if self.probe:
+            for _ in range(step):
+                next(self.probe.responses)
+
+    def exchange(self, body):
+        self.step += 1
+        if self.probe:
+            raw = self.probe.exchange(body)
+            self.records.append({"settled_nanocny": 0})
+            return raw
+        # Deliver Ctrl-C after the reply and its charge are durable. Abrupt
+        # process death or a network failure can still leave an unknown charge.
+        mask = signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGINT})
+        try:
+            return self._paid_exchange(body)
+        finally:
+            signal.pthread_sigmask(signal.SIG_SETMASK, mask)
+
+    def _paid_exchange(self, body):
+        account = self.config["session_id"]
+        calls = self.ledger.read()["calls"]
+        tag = f"{account}:{self.step}"
+        prior = next((c for c in calls if c["context"] == tag), None)
+        if prior:
+            if not self.pending or self.pending["sequence"] != prior["sequence"]:
+                raise RuntimeError("Missing confirmed reply. Reconcile the reserved request before continuing.")
+            raw = self.pending["body"]
+            elapsed = self.pending["elapsed"]
+            self.pending = None
+        else:
+            import httpx
+            data = encoded(body)
+            if len(data) > CONFIG["max_serialized_request_bytes"]:
+                raise ContextLimit("Serialized request exceeds transport limit")
+            prior = self.ledger.reserve(len(data), body["max_tokens"], tag)
+            start = monotonic()
+            with httpx.Client(trust_env=False, timeout=120) as client:
+                response = client.post(CONFIG["endpoint"], content=data, headers={
+                    "Content-Type": "application/json", "Authorization": "Bearer " + self.key})
+                if response.status_code != 200:
+                    raise RuntimeError(f"Provider returned HTTP {response.status_code}")
+                raw = safe(response.json(), self.log.secrets)
+            elapsed = monotonic() - start
+            self.log.append(dict(event="provider_reply", step=self.step, sequence=prior["sequence"],
+                                 body=raw, elapsed=elapsed))
+        receipt = (prior if prior["status"] == "received" else
+                   self.ledger.settle(prior["sequence"], raw, elapsed))
+        self.records.append(receipt)
+        if self.ledger.read()["stopped"]:
+            raise RuntimeError("Shared ledger stopped")
+        return raw
+
+
+class Continuation:
+    def __init__(self, journal, box, sid, state):
+        self.log, self.box, self.sid, self.state = journal, box, sid, state
+
+    def save(self, step, messages):
+        # A distinct tag keeps the last committed checkpoint usable during a snapshot.
+        tag = f"locagent-session-{self.sid.lower()}-{self.box.name[-14:]}:{step}"
+        self.box.cli(["commit", self.box.name, tag], timeout=600).check_returncode()
+        previous = self.state
+        checkpoint = dict(event="checkpoint", step=step, messages=messages, image=tag,
+                          base=self.box.base)
+        self.log.append(checkpoint)
+        self.state = checkpoint
+        if previous:
+            self.box.cli(["image", "rm", previous["image"]])
+
+    def restore(self):
+        box = self.box
+        box.cli(["run", "-d", "--name", box.name, "--platform", "linux/amd64", "--network", "none",
+                 "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--pids-limit", "512",
+                 "--memory", "6g", "--cpus", "6", "--entrypoint", "/bin/bash", self.state["image"],
+                 "-c", "sleep infinity"]).check_returncode()
+        box.started = True
+        box.base = self.state["base"]
+        archive = box.exec_raw(["git", "archive", box.base])
+        archive.check_returncode()
+        box.clean_archive = archive.stdout
+
+
+def restore_point(rows):
+    config = state = pending = result = None
+    for row in rows:
+        kind = row["event"]
+        if kind == "session":
+            config = row
+        elif kind == "provider_reply":
+            pending = row
+        elif kind == "checkpoint":
+            state, pending = row, None
+        elif kind == "result":
+            result = row
+    return config, state, pending, result
+
+
+def execute(path, config=None, *, credentials=None, ledger=None):
+    key = None
+    if credentials:
+        from dotenv import dotenv_values
+        check_credentials(credentials)
+        key = dotenv_values(credentials, interpolate=False).get("DEEPSEEK_API_KEY")
+        if not key or any(c.isspace() for c in key):
+            raise ValueError("Invalid credential file")
+    with writer(path, new=config is not None, secrets=(key,)) as log:
+        if config is None:
+            config, state, pending, result = restore_point(records(path))
+            if not config:
+                raise ValueError("Missing session header")
+            if result:
+                return result
+        else:
+            state = pending = None
+            log.append(dict(event="session", **config))
+        if not config["scripted"] and not key:
+            raise ValueError("Resume requires --credentials")
+        if not ledger and not config["scripted"]:
+            ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"])
+        task = config["task"]
+        budget = Budget(Counter(CONFIG["model"], config["tokenizer"]), config["strategy"],
+                        config["context_tokens"], config["keep_turns"])
+        box = DockerSandbox(config["image"], task["base_commit"])
+        continuation = Continuation(log, box, config["session_id"], state)
+        transport = Transport(log, config, key, ledger, state["step"] if state else 0, pending)
+        result = None
+        try:
+            if state:
+                continuation.restore()
+            else:
+                box.start()
+            with TemporaryDirectory() as scratch:
+                tools = Tools(box, Locator(task, box, Path(scratch)))
+                try:
+                    status = run(task, transport, tools, config["steps"], log,
+                                 context_budget=budget, continuation=continuation)
+                except ContextLimit:
+                    status = "context_limit"
+            completed = dict(event="result", status=status, patch=safe(box.patch(), log.secrets))
+            log.append(completed)
+            result = completed
+            return result
+        finally:
+            box.close()
+            # A restored container pins its source image until close().
+            if state and state != continuation.state:
+                box.cli(["image", "rm", state["image"]])
+            if result is not None and continuation.state:
+                box.cli(["image", "rm", continuation.state["image"]])
+
+
+def budget_flags(parser):
+    parser.add_argument("--tokenizer", help="Matching local Hugging Face tokenizer directory with chat template")
+    parser.add_argument("--context-tokens", type=int, default=WINDOW * 3 // 4)
+    parser.add_argument("--keep-turns", type=int, default=3)
+
+
+def configuration(args, sid, task, image, strategy):
+    if not 0 < args.context_tokens <= WINDOW or args.keep_turns < 1 or not 1 <= args.steps <= 40:
+        raise ValueError("Invalid token, turn or step budget")
+    return dict(session_id=sid, task=task, image=image, strategy=strategy, steps=args.steps,
+                tokenizer=str(Path(args.tokenizer).resolve()) if args.tokenizer else None,
+                context_tokens=args.context_tokens, keep_turns=args.keep_turns,
+                scripted=args.scripted, limit_cny=args.limit_cny)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--runs-dir", type=Path, default=RUNS)
+    commands = p.add_subparsers(dest="command", required=True)
+    start = commands.add_parser("start")
+    start.add_argument("--id", required=True, help="Public dev24 task id")
+    start.add_argument("--session-id", default=uuid4().hex)
+    start.add_argument("--steps", type=int, default=40)
+    start.add_argument("--strategy", choices=["none", *STRATEGIES], default="truncate")
+    start.add_argument("--limit-cny", type=float, default=CONFIG["smoke_max_cny"])
+    mode = start.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--scripted", action="store_true")
+    mode.add_argument("--credentials", type=Path)
+    budget_flags(start)
+    resume = commands.add_parser("resume")
+    resume.add_argument("session_id")
+    resume.add_argument("--credentials", type=Path)
+    commands.add_parser("replay").add_argument("session_id")
+    args = p.parse_args()
+    path = path_for(args.runs_dir, args.session_id)
+    if args.command == "replay":
+        for row in records(path):
+            print(json.dumps(safe(row), ensure_ascii=False))
+        return
+    config = None
+    if args.command == "start":
+        task = development()[args.id]
+        if args.id not in (PRIMARY, BACKUP):
+            require_cloud()
+        if not math.isfinite(args.limit_cny) or args.limit_cny <= 0:
+            p.error("Expected a finite positive spending limit")
+        config = configuration(args, args.session_id, task, inspect_image("docker", image_name(args.id))["id"],
+                               args.strategy)
+    print(path, flush=True)
+    print(execute(path, config, credentials=args.credentials)["status"])
+
+
+if __name__ == "__main__":
+    main()
