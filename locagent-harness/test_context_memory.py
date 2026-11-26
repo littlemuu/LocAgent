@@ -190,15 +190,24 @@ def test_tool_content_secret_redaction(tmp_path):
     assert "fixture" not in path.read_text() and "synthetic-sensitive" not in path.read_text()
 
 
-def test_evaluation_means_count_once_per_step(tmp_path):
-    from eval_context_memory import ARMS, metrics, summarize
-    path = path_for(tmp_path, "metrics")
-    with writer(path, new=True) as log:
-        for step in [1, 1, 2]:
-            log.append(dict(event="response", step=step, usage={"total_tokens": 100}, settled_nanocny=100))
-    row = metrics(path, True)
-    assert row == dict(steps=2, tokens=200, cny=.0000002, resolved=True)
-    result = summarize({arm: [row]*50 for arm in ARMS})
-    assert result["summarize"]["mean_tokens"] == 200
-    with pytest.raises(ValueError, match="Incomplete"):
-        summarize({arm: [row]*49 for arm in ARMS})
+def test_localization_metrics_keep_unscorable_costs():
+    from eval_context_memory import MATRIX, summarize
+    assert set(MATRIX) == {(n, s) for n in (16384, 32768) for s in ("none", "truncate", "summarize")}
+    rows = [
+        dict(acc_at_5=1, steps=4, tokens=400, settled_nanocny=200, compressions=1, status="completed"),
+        dict(acc_at_5=0, steps=2, tokens=100, settled_nanocny=100, compressions=0, status="context_limit"),
+        dict(acc_at_5=None, steps=3, tokens=100, settled_nanocny=300, compressions=0, status="completed"),
+    ]
+    assert summarize(rows) == dict(cases=3, scored=2, file_acc_at_5=.5, mean_steps=3, mean_tokens=200,
+                                   total_cny=600/1e9, mean_cny=(600/1e9)/3,
+                                   statuses={"completed": 2, "context_limit": 1}, compressed_cases=1)
+
+
+def test_uncompressed_locator_stops_before_dispatch(tmp_path):
+    from eval_context_memory import LocatorTransport
+    with writer(path_for(tmp_path, "limit"), new=True) as log:
+        wire = SimpleNamespace(records=[], log=log)
+        transport = LocatorTransport(wire, Budget(Count(), "none", 10, 1))
+        with pytest.raises(ContextLimit):
+            transport.exchange(dict(messages=messages(), tools=[]))
+        assert transport.context_stop and not transport.records

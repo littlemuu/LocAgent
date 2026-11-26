@@ -1,4 +1,4 @@
-# 上下文预算、会话恢复与 holdout50 评测
+# 上下文预算、会话恢复与本地文件定位评测
 
 ## 会话命令
 
@@ -19,29 +19,30 @@
 
 日志逐条追加、刷盘，写入者持独占锁。每个可继续的已完成步骤保存消息和 Docker 文件系统快照。恢复需要同一 Docker daemon 上的快照；容器内后台进程的内存状态不在快照内。若中断发生在一轮的工具组中，恢复会从上一检查点重新执行这一组，使用已经持久化的模型回复。工具在无网络的任务容器内运行。逐步 JSONL 会保留中断前的尝试。同一轮的计费按账本序列归并。只有 API 中途断连或进程被强杀且回复未落盘时，账本可能保留未确认请求；此时恢复会提示核对，防止二次扣费。正常 Ctrl-C 在在途付费调用记录回复和结算后生效。
 
-## holdout50 费用与执行
+## 本地文件定位评测
 
-历史 phase6 在相同 50 题上，R0 完成 1,340 次请求，冻结账本结算 ¥1.78629556。按三组工作量与历史 R0 相近外推，预计 **¥5.36【待确认】**（3 × ¥1.78629556）。上下文长度、缓存命中和执行时段会影响结算。每次请求还需要账本预留额度，因此预计结算值与完成整批所需的上限可能不同。依据为仓库的 `docs/phase6-formal-report.md`。
+两个数据集各跑六个配对条件，共计划 **768 场**。每题复用 Verified 实验 D 和 Loc-Bench 实验 B 共用的原生只读定位器、基础提交的源码快照、BM25 检索、提示和 finish 文件排名。检索与评分在本机 CPU 上完成，只有定位模型请求访问 API。输入只含题面和按文件哈希校验的源码。全部预测落盘并封存后才加载标签。
 
-本次仅编写脚本。三组的 resolve 率、平均步数、平均 token、平均费用与实际总费均为【待确认】。确认总上限后，在具备冻结 SWE-bench 3.0.0 评测环境、50 个匹配镜像与封存数据的 Linux x86_64 主机执行。输出目录需为新目录。示例显式选取 16,384 token 作为实验预算，便于在现有传输层 512 KiB 请求上限内观察压缩；实际触发次数【待确认】。
+| 数据集 | 固定题数 | 条件 | 历史文件评分分母 |
+|---|---:|---|---:|
+| SWE-bench Verified holdout50 | 50 | 16,384 / 32,768 输入 token × none / truncate / summarize | 47 |
+| Loc-Bench 题目级独立集 | 78 | 同上 | 78 |
+
+预算在发送前按消息和工具定义计数。三种策略共用硬上限，none 超限时停止。原定位器每题最多 4 次模型请求，默认保留最近 1 个完整工具轮，让后续请求可以压缩较早证据。每题轮换六组的执行顺序，分散缓存预热的影响。定位器原有的 14,336 字节累计工具证据和 65,536 字节序列化请求限制仍生效，后者在进入压缩适配器前检查。实际触发压缩的题数【待确认】，汇总中的 `compressed_cases` 与逐题状态可用来判断两档预算是否真的改变了请求。
+
+**评分口径。** 每题的文件排名先去重，前五个路径至少命中一个金标文件即计 1。使用与两套历史评测相同的 `methods.metrics`。Verified 沿用严格补丁标签提取，历史上有 3 题出现 `patch_context_mismatch`，其 Acc@5 记为空。Loc-Bench 读取固定的 scorer-only 金标。有标签但未提交有效排名的题计 0。各条件分别报告命中率和实际分母。平均步数是收到且已结算的模型回复数，平均 token 是每题累计输入加输出。平均步数、平均 token、平均及总费用都覆盖该组所有题目，包括缺标签和超限题。
+
+**预计 API 费用为 ¥11.29【待确认】。** holdout50 原生 D 的 196 次历史用量按冻结缓存费率和原请求时段重算为 ¥0.944668，Loc-Bench 原生 B 的 302 次历史用量计价为 ¥0.936568。按每组重复一次相同工作量外推，Verified 六组约 ¥5.67【待确认】，Loc-Bench 六组约 ¥5.62【待确认】。缓存命中、请求时段、实际轮数和触发压缩的比例都会影响费用。两集、两档预算和三种策略共用一个人民币账本，每次发送前需有最坏情形预留空间。金额依据为 [Verified 历史账本](../runs/phase5/holdout50/locator-ledger.json) 和 [Loc-Bench 正式报告](../../locbench-task-independent-20261118/delivery/FINAL_REPORT_ZH.md)。
+
+**执行状态。** 本轮只更新脚本、测试用例和报告，并做静态检查。新矩阵的 Acc@5、平均步数、平均 token、实际费用均为【待确认】。待确认总上限后，在仓库根目录使用本机定位与评分依赖齐全的解释器执行。凭证参数是权限为 0600 的文件路径，输出目录需为新目录。
 
 ```sh
-"$EVAL_PYTHON" -B locagent-harness/eval_context_memory.py \
-  --credentials "$CREDENTIALS" --limit-cny "$LIMIT_CNY" \
-  --context-tokens 16384 --keep-turns 3 --output "$OUTPUT"
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/eval_context_memory.py \
+  --credentials "$CREDENTIALS" --limit-cny "$LIMIT_CNY" --output "$OUTPUT"
 ```
 
-按冻结题序逐题运行 none、truncate、summarize，共享同一上限。评分子进程从封存数据读测试字段。各组完成全部 50 个官方评分后写入 `summary.json`。resolve 率取 50 个官方布尔结果的均值；平均步数取每题模型响应轮数；平均 token 取每题累计 prompt 与 completion token 之和；平均费用为每题按 API usage 和冻结费率结算的人民币金额。若额度耗尽，已落盘的逐题结果可供检查。
+需要本地已准备的 `locagent-harness/runs/phase5/holdout50/` 公共题面及源码、Verified 封存 parquet、`locbench-task-independent-20261118/` 名单与公开快照索引、其中引用的源码目录，以及 `locbench-localization-preflight-20261118/` 评分代码。输出包括逐场 `session.jsonl` 与 `prediction.json`、共享 `ledger.json`、封存预测及哈希、逐题 `per-case.json` 和按两集六组列出的 `summary.json`。额度不足或付费请求出现异常会停止调度，已完成场次保存在各自目录。
 
-## 验证
+## 既有会话验证
 
-本地 10 项新 pytest 用例、15 项 phase6/phase7 回归通过。新用例不需要 Docker、GPU、API 或下载 tokenizer。回归复用仓库已有 SWE-bench 环境的测试依赖。
-
-```sh
-.venv/bin/python -B -m pytest -q locagent-harness/test_context_memory.py
-PYTHONPATH=e2e-preparation-v1/.venv/lib/python3.12/site-packages \
-  .venv/bin/python -B -m pytest -q locagent-harness/test_context_memory.py \
-  locagent-harness/test_phase6_repair.py locagent-harness/test_phase7_dev24.py
-```
-
-另用本机真实 Docker 镜像在第 1 步检查点模拟 Ctrl-C，恢复后顺序完成第 2～4 步并提交含 `+after` 的补丁。回放读到 4 次请求、4 个响应和 4 个工具结果。该验证使用脚本回复，API 花费 ¥0。
+上一版提交 `e2bd051` 的 25 项本地 CPU 测试通过，脚本回复的 Docker 冒烟在第 1 步中断并成功恢复。该结果属于会话功能的历史验证。本次更新的定位指标和预算测试尚未执行。
