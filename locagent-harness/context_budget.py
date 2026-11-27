@@ -107,7 +107,8 @@ class Budget:
         self.count, self.tokens, self.keep = counter, tokens, keep
         self.strategy = None if strategy == "none" else STRATEGIES[strategy]()
 
-    def prepare(self, body, event):
+    def preview(self, body, event):
+        """Return the candidate input, including candidates that cannot fit."""
         messages = list(body["messages"])
         body = dict(body, messages=messages)
         count = self.count(body)
@@ -145,6 +146,10 @@ class Budget:
                         if count <= self.tokens:
                             break
         event("token_count", input_tokens=count, budget=self.tokens, tokenizer=self.count.source)
+        return body, count
+
+    def prepare(self, body, event):
+        body, count = self.preview(body, event)
         if self.strategy and count > self.tokens:
             raise ContextLimit("Protected context exceeds token budget")
         return body, count
