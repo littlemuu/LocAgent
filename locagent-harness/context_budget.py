@@ -4,6 +4,7 @@ import re
 
 from context import WINDOW
 from diagnostics import DIAGNOSTIC, strings
+from working_memory import compact_history
 
 
 def packed(value):
@@ -144,7 +145,11 @@ class Diagnostic(Truncate):
         return excerpted + "\n[diagnostics]\n" + preserved
 
 
-STRATEGIES = {"truncate": Truncate, "summarize": Summarize, "diagnostic": Diagnostic}
+class Memory(Diagnostic):
+    working_memory = staticmethod(compact_history)
+
+
+STRATEGIES = {"truncate": Truncate, "summarize": Summarize, "diagnostic": Diagnostic, "memory": Memory}
 
 
 class ContextLimit(ValueError):
@@ -158,9 +163,10 @@ class Budget:
         self.count, self.tokens, self.keep = counter, tokens, keep
         self.strategy = None if strategy == "none" else STRATEGIES[strategy]()
 
-    def preview(self, body, event):
+    def preview(self, body, event, after_tools=None):
         """Return the candidate input, including candidates that cannot fit."""
-        messages = list(body["messages"])
+        original = body["messages"]
+        messages = list(original)
         body = dict(body, messages=messages)
         count = self.count(body)
         if self.strategy and count > self.tokens:
@@ -169,10 +175,10 @@ class Budget:
             def replace(start, stop, replacement):
                 nonlocal count
                 old = messages[start:stop]
-                messages[start:stop] = [replacement]
+                messages[start:stop] = replacement
                 after = self.count(body)
                 if after >= count:
-                    messages[start:start + 1] = old
+                    messages[start:start + len(replacement)] = old
                     return
                 event("compression", before_tokens=count, after_tokens=after,
                       message_types=sorted({m["role"] for m in old}),
@@ -182,10 +188,19 @@ class Budget:
             for i in range(2, end):
                 msg = messages[i]
                 if msg["role"] == "tool":
-                    replace(i, i+1, dict(msg, content=self.strategy.tool(msg["content"])))
+                    replace(i, i+1, [dict(msg, content=self.strategy.tool(msg["content"]))])
                 if count <= self.tokens:
                     break
-            if count > self.tokens and end > 2:
+            if after_tools is not None:
+                after_tools(dict(body, messages=list(messages)))
+            if count > self.tokens and end > 2 and hasattr(self.strategy, "working_memory"):
+                systems = [m for m in original[2:end] if m["role"] == "system"]
+                tail = systems + messages[end:]
+                def fits(note):
+                    return self.count(dict(body, messages=messages[:2] + ([note] if note else []) + tail)) <= self.tokens
+                notes = self.strategy.working_memory(original[2:end], self.count, self.tokens, fits)
+                replace(2, end, notes + systems)
+            elif count > self.tokens and end > 2:
                 # Protect any additional system instructions as well as the initial task.
                 start = end
                 for i in reversed(range(2, end)):
@@ -193,7 +208,7 @@ class Budget:
                         start = i
                     elif i == 2 or messages[i-1]["role"] == "system":
                         group = messages[i:start]
-                        replace(i, start, dict(role="user", content=self.strategy.history(group)))
+                        replace(i, start, [dict(role="user", content=self.strategy.history(group))])
                         if count <= self.tokens:
                             break
         event("token_count", input_tokens=count, budget=self.tokens, tokenizer=self.count.source)

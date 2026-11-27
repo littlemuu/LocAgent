@@ -61,3 +61,16 @@ def test_over_budget_column_is_conditioned_on_trigger():
         add_round(stats, 100, after, 90, changed, empty)
     assert stats["over_after"] == 2
     assert stats["triggered_over_after"] == 1
+
+
+def test_stage_attribution_records_loss_and_recovery_without_double_counting():
+    from replay_context_memory import stage_losses
+
+    before = [{"a.py", "b.py", "c.py"}, set(), {"error A", "error B"}]
+    middle = [{"b.py"}, set(), {"error A", "error B"}]
+    final = [{"c.py", "new.py"}, set(), {"error A"}]
+    assert stage_losses(before, middle, final) == {
+        "gold_path_tool_lost": 2, "gold_path_history_lost": 1,
+        "gold_path_restored": 1, "gold_path_net_lost": 2,
+        "error_line_tool_lost": 0, "error_line_history_lost": 1,
+        "error_line_restored": 0, "error_line_net_lost": 1}

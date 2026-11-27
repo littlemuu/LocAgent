@@ -12,6 +12,7 @@ import sys
 
 from context_budget import Budget, Counter, STRATEGIES, packed
 from diagnostics import DIAGNOSTIC, strings
+from working_memory import NAME, extract
 
 HOME = Path(__file__).resolve().parent
 BATCH = HOME / "runs/phase6/formal-cloud-20261124/locagent-harness/runs/phase6/formal"
@@ -43,7 +44,7 @@ class RoundCount:
             if key not in self.keys:
                 self.keys[key] = (message, packed(message))
             parts.append(self.keys[key][1])
-        key = tuple(parts)
+        key = (packed(body["tools"]), *parts)
         if key not in self.cache:
             self.cache[key] = self.counter(body)
         return self.cache[key]
@@ -86,14 +87,19 @@ def replay_case(directory):
             if counter is None:
                 counter = Counter(body["model"])
             count = RoundCount(counter)
-            turn = dict(before=count(body), original=view(body), candidates={})
+            turn = dict(before=count(body), original=view(body), candidates={}, midpoint={}, memory_budgets=set())
             for tokens in BUDGETS:
                 for arm in ARMS:
                     changes = []
                     def event(kind, **fields):
                         if kind == "compression":
                             changes.append(fields["after_tokens"])
-                    result, after = Budget(count, arm, tokens, KEEP).preview(body, event)
+                    key = tokens, arm
+                    def after_tools(intermediate):
+                        turn["midpoint"][key] = view(intermediate)
+                    result, after = Budget(count, arm, tokens, KEEP).preview(body, event, after_tools)
+                    if arm == "memory" and any(m.get("name") == NAME for m in result["messages"]):
+                        turn["memory_budgets"].add(tokens)
                     turn["candidates"][tokens, arm] = (after, bool(changes), view(result))
             rounds.append(turn)
     if (meta["arm"] != "R1" or meta["instance_id"] != directory.name or
@@ -150,6 +156,17 @@ def retention(before, after):
     return {k: (len(b), len(b & a)) for k, b, a in zip(KINDS, before, after)}
 
 
+def stage_losses(before, intermediate, final):
+    counts = {}
+    for i, k in ((0, "gold_path"), (2, "error_line")):
+        removed = before[i] - intermediate[i]
+        counts[k + "_tool_lost"] = len(removed)
+        counts[k + "_history_lost"] = len((before[i] & intermediate[i]) - final[i])
+        counts[k + "_restored"] = len(removed & final[i])
+        counts[k + "_net_lost"] = len(before[i] - final[i])
+    return counts
+
+
 def add_round(stats, pre, post, limit, triggered, retained):
     stats.update(rounds=1, triggered_rounds=int(triggered), tokens_before=pre, tokens_after=post,
                  over_before=int(pre > limit), over_after=int(post > limit),
@@ -193,9 +210,19 @@ def score(replayed, arm_dir, label_file):
         statistics = {}
         for turn in rounds:
             before = evidence(turn["original"], features, original=True)
+            # Multiple arms share tool-stage contexts; score identical views once.
+            cache = {}
+            def scored(indices):
+                if indices not in cache:
+                    cache[indices] = evidence(indices, features, original=False)
+                return cache[indices]
             for key, (after, changed, indices) in turn["candidates"].items():
                 stats = statistics.setdefault(key, Counts())
-                kept = retention(before, evidence(indices, features, original=False))
+                final = scored(indices)
+                middle = scored(turn["midpoint"].get(key, turn["original"]))
+                stats.update(stage_losses(before, middle, final))
+                stats["working_memory_rounds"] += int(key[1] == "memory" and key[0] in turn["memory_budgets"])
+                kept = retention(before, final)
                 add_round(stats, turn["before"], after, key[0], changed, kept)
         variants = []
         for (limit, arm), stats in statistics.items():
@@ -291,6 +318,74 @@ def appendix(replayed, arm_dir):
     return "\n".join(lines)+"\n"
 
 
+def memory_appendix(replayed, arm_dir):
+    from session_store import safe
+
+    sensitive = re.compile(r"(?i)credential|password|passwd|secret|api.?key|authorization|bearer|"
+                           r"private.key|access.token|-----BEGIN|\[redacted\]|[A-Za-z0-9_+/=-]{32,}")
+    lines = ["## 附录 · 10 个 working_memory 前后样例", "",
+             "按 4k / 8k / 16k 分层抽取 4 / 3 / 3 轮，按固定哈希排序，每题最多一轮。"
+             "每组摘录来自同一条被替换的历史消息和实际送入候选上下文的记忆条目。"
+             "优先轮换展示不同类型；仅使用可安全展示的摘行，长行以省略号结尾。测试条目的 shell exit 是整条 shell 命令的退出码，管道中的测试结果以可见输出为依据。"]
+    used, displayed = set(), set()
+    for limit, quota in zip(BUDGETS, (4, 3, 3)):
+        choices = [(ident, step, turn) for ident, _, turns, *_ in replayed
+                   for step, turn in enumerate(turns, 1) if limit in turn["memory_budgets"]]
+        choices.sort(key=lambda row: sha256(f"memory-v1/{limit}/{row[0]}/{row[1]}".encode()).digest())
+        taken = 0
+        for ident, step, turn in choices:
+            if ident in used:
+                continue
+            with (arm_dir / ident / "session.jsonl").open("rb") as stream:
+                body = next(r["body"] for r in map(json.loads, stream) if r["event"] == "request" and r["step"] == step)
+            count = RoundCount(Counter(body["model"]))
+            candidate, after = Budget(count, "memory", limit, KEEP).preview(body, lambda *a, **kw: None)
+            assert after == turn["candidates"][limit, "memory"][0]
+            note = candidate["messages"][2]
+            assert note.get("name") == NAME
+            kept = {(e["kind"], e["value"]) for e in json.loads(note["content"])[NAME]}
+            original = body["messages"]
+            end = [i for i, m in enumerate(original) if m["role"] == "assistant"][-KEEP]
+            old = original[2:end]
+            pairs = [(i,k,v) for i,k,v in extract(old) if (k,v) in kept and not sensitive.search(v)]
+            pairs.sort(key=lambda p: p[1] in displayed)
+            for i, kind, value in pairs:
+                message = old[i]
+                source = visible(message)[1]
+                if message["role"] == "tool":
+                    call = next((c for m in old[:i] for c in m.get("tool_calls", [])
+                                 if c["id"] == message.get("tool_call_id")), None)
+                    if call:
+                        source = visible({"role": "assistant", "tool_calls": [call]})[1] + "\n" + source
+                needle = value.split(" → shell exit ", 1)[0].splitlines()[0].strip()
+                source = safe(source)
+                source_lines = source.splitlines()
+                position = next((n for n, line in enumerate(source_lines)
+                                 if needle in line and not sensitive.search(line)), None)
+                if position is not None:
+                    matches = [line for line in source_lines[max(0, position-1):position+3]
+                               if line.strip() and not sensitive.search(line)]
+                    break
+            else:
+                continue
+            used.add(ident)
+            displayed.add(kind)
+            taken += 1
+            def shorten(line):
+                return line[:200] + ("…" if len(line) > 200 else "")
+            lines += ["", f"### {len(used)}. {ident} · 第 {step} 轮 · {limit:,} token", "",
+                      f"整轮 {turn['before']:,} → {after:,} token，原始第 {i+3} 条消息及关联调用摘行", "",
+                      *("    " + shorten(line) for line in matches), "", f"working_memory 中的 {kind} 条目", ""]
+            lines.extend("    " + shorten(line) for line in value.splitlines()[:8])
+            if len(value.splitlines()) > 8:
+                lines.append("    …")
+            if taken == quota:
+                break
+        if taken != quota:
+            raise ValueError("Insufficient safe working-memory examples")
+    return "\n".join(lines) + "\n"
+
+
 def report(cases, summary):
     steps = sum(r["rounds"] for r in cases)
     responses = sum(r["original_api_responses"] for r in cases)
@@ -346,6 +441,38 @@ def report(cases, summary):
               "每条旧工具结果默认最多选取 32 行，超限时最后一个 Traceback 的完整栈和所有识别出的异常头优先保留，"
               "必要时可突破 32 行；剩余名额给较新的诊断行。其他内容沿用 truncate 的首尾与关键行摘取。"
               "若输入仍过长，早期轮沿用 truncate 的历史摘要，已经保护的行也可能在这一步丢失。"]
+    lines += ["", "## 按丢失位置分解", "",
+              "单位为每轮去重的锚点数，在全部轨迹上累加。工具层丢失指原始可见、工具层后在整个上下文消失。"
+              "早期对话层丢失指经过工具层仍可见、最终消失。找回指工具层后消失、最终再次可见。"
+              "最终丢失 = 工具层丢失 + 对话层丢失 − 找回。", "",
+              "| 预算 | 策略 | 诊断·工具层丢失 | 诊断·对话层丢失 | 诊断·找回 | 诊断·最终丢失 |"
+              " 金标·工具层丢失 | 金标·对话层丢失 | 金标·找回 | 金标·最终丢失 |",
+              "|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in summary:
+        values = [r[k + suffix] for k in ("error_line", "gold_path")
+                  for suffix in ("_tool_lost", "_history_lost", "_restored", "_net_lost")]
+        lines.append(f"| {r['budget']:,} | {r['strategy']} | " + " | ".join(f"{v:,}" for v in values) + " |")
+    lines += ["", "## 工作记忆相对 diagnostic 的变化", "",
+              "下表为全体轮次的百分点差（memory 减 diagnostic）。写入轮数仅统计实际保留 working_memory 消息的轮次。", "",
+              "| 预算 | 写入轮数 | 压缩率 | 金标路径保留 | 报错行保留 | 补丁文件名保留 |",
+              "|---:|---:|---:|---:|---:|---:|"]
+    for limit in BUDGETS:
+        mem, diag = by_key[limit, "memory"], by_key[limit, "diagnostic"]
+        deltas = [f"{100*(mem[k]-diag[k]):+.2f}" for k in
+                  ("compression_rate", "gold_path_retention", "error_line_retention", "patch_filename_retention")]
+        lines.append(f"| {limit:,} | {mem['working_memory_rounds']} | " + " | ".join(deltas) + " |")
+    diag8, mem8 = by_key[8192, "diagnostic"], by_key[8192, "memory"]
+    lines += ["", f"在 8,192 预算下，两种策略的工具层都丢失了 {diag8['error_line_tool_lost']:,} 个诊断锚点。"
+              f"早期对话层丢失从 {diag8['error_line_history_lost']:,} 降到 {mem8['error_line_history_lost']:,}，"
+              f"贡献了这档全部诊断保留收益。memory 还找回了工具层丢失的 {mem8['gold_path_restored']} 个金标路径锚点。"
+              f"在 16,384 预算下，仅 {by_key[16384, 'memory']['working_memory_rounds']} 轮写入记忆，两组金标路径保留率相同。"]
+    lines += ["", "memory 复用 diagnostic 工具层。如果仍须压缩早期历史，就从被移除轮次的原始可见消息抽取证据，"
+              "在任务描述后插入一条 working_memory。条目包括诊断行、最后一个可识别的完整 Traceback、"
+              "读取或检索命中的路径、可辨认的编辑、测试命令与结果以及助手自述的失败。"
+              "按最近观察合并去重，独立上限取 1,024 token 与预算 15% 中的较小值，"
+              "完整栈作为一项保留或淘汰。可满足整轮预算时还会为受保护消息预留空间。", "",
+              "工作记忆抽取和评分共享 DIAGNOSTIC 规则；抽取文件路径依据可见工具证据，评分才读取金标。"
+              "规则可能遗漏不规范的栈、间接 shell 编辑或隐含的失败尝试。定位 Acc@5 的影响【待确认】。"]
     lines += [
         "",
         "## 回放与评分口径",
@@ -370,17 +497,17 @@ def report(cases, summary):
         "",
         "1. 在 Loc-Bench 独立 78 题中，按 SHA-256(UTF-8 编码的 context-replay-v1/ 加 instance_id) 的字节序排序，固定前 20 题。"
         "不参考题目成绩或金标。按此顺序、每个 ID 后一个换行，名单 SHA-256 为 ee86d3b3c66bc03ed0439dfdc035cf01c6fb11738c5a3010c0b5183619eddaa8。",
-        "2. 每题以自写 harness 的多步只读定位模式配对运行 none、truncate、summarize、diagnostic，合计 80 场。"
+        "2. 每题以自写 harness 的多步只读定位模式配对运行 none、truncate、memory，合计 60 场。"
         "沿用相同模型、题面、快照和 BM25 工具；8,192 输入 token 硬上限，保留最近 3 轮。计划每场最多 12 个模型请求（包含 finish），"
         "单次输出最多 2,048 token，单页工具证据最多 4 KiB、每场累计最多 96 KiB。需要在多步入口实现这组参数，替换旧定位器的 4 请求和 14 KiB 限制。"
-        "允许自然提前提交，不填充无关文本。超预算且无法压缩的请求在发送前停止。每题轮换四种策略的先后顺序。",
+        "允许自然提前提交，不填充无关文本。超预算且无法压缩的请求在发送前停止。每题轮换三种策略的先后顺序。",
         "3. 预测封存后解封金标，按组报告文件 Acc@5、平均步数、平均 token、结算金额、压缩触发轨迹和轮数、超预算停机数。"
         "同时给出同题配对命中变化及触发范围。若某档没有触发，单列这一事实。",
         "4. 这 20 题在上一批六组共 120 场、471 个已结算请求，实测缓存命中 1,245,308 / 1,950,215 个输入 token，输出 113,251 token。"
         "按每场平均 8 请求、每请求平均输入 6,000 token、沿用历史缓存命中率和输出长度作规划，"
-        "冻结峰价按百万 token 计为缓存命中 ¥0.04、未命中 ¥2、输出 ¥8，非高峰乘以 0.5。80 场预计 ¥2.05（非高峰）至 ¥4.11（高峰）【待确认】。若每场均用满 12 次、输入均为 8,192 token，"
-        "保持相同缓存命中率和输出长度，按峰价约 ¥7.73【待确认】。这些金额随长度、缓存和时段变化。"
-        "沿用全矩阵共享账本，发送前需要预留空间。尚未启动这 80 场，等待单独确认 --limit-cny。",
+        "冻结峰价按百万 token 计为缓存命中 ¥0.04、未命中 ¥2、输出 ¥8，非高峰乘以 0.5。60 场预计 ¥1.54（非高峰）至 ¥3.08（高峰）【待确认】。若每场均用满 12 次、输入均为 8,192 token，"
+        "保持相同缓存命中率和输出长度，按峰价约 ¥5.80【待确认】。这些金额随长度、缓存和时段变化。"
+        "沿用全矩阵共享账本，发送前需要预留空间。尚未启动这 60 场，等待单独确认 --limit-cny。",
         "",
         "[汇总 JSON](summary.json) · [逐轨迹 JSON](per-case.json)",
     ]
@@ -407,7 +534,7 @@ def main():
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)+"\n")
         tmp.replace(path)
-    (args.output / "report.md").write_text(report(cases, summary)+"\n"+appendix(replayed, arm_dir))
+    (args.output / "report.md").write_text(report(cases, summary)+"\n"+memory_appendix(replayed, arm_dir)+"\n"+appendix(replayed, arm_dir))
     print(f"Scored {len(cases)} trajectories, {sum(r['rounds'] for r in cases)} rounds.")
 
 
