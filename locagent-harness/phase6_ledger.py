@@ -28,12 +28,14 @@ def peak_at(timestamp):
 
 
 class Phase6Ledger(Ledger):
-    def __init__(self, path, limit_cny, *, smoke=False):
+    def __init__(self, path, limit_cny, *, smoke=False, bound_by_request_bytes=False):
         super().__init__(path, limit_cny)
         self.smoke = smoke
+        self.bound_by_request_bytes = bound_by_request_bytes
 
     def reserve(self, request_bytes, max_tokens, context):
-        reservation = REQUEST_CONTEXT * MISS + max_tokens * OUTPUT
+        input_bound = min(REQUEST_CONTEXT, request_bytes + 4096) if self.bound_by_request_bytes else REQUEST_CONTEXT
+        reservation = input_bound * MISS + max_tokens * OUTPUT
 
         def action(state):
             if state["stopped"]:

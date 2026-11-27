@@ -66,6 +66,10 @@ e2e-preparation-v1/.venv/bin/python -B locagent-harness/eval_context_memory.py \
 
 需要本地已准备的 `locagent-harness/runs/phase5/holdout50/` 公共题面及源码、Verified 封存 parquet、`locbench-task-independent-20261118/` 名单与公开快照索引、其中引用的源码目录，以及 `locbench-localization-preflight-20261118/` 评分代码。输出包括逐场 `session.jsonl` 与 `prediction.json`、共享 `ledger.json`、封存预测及哈希、逐题 `per-case.json` 和按两集六组列出的 `summary.json`。额度不足或付费请求出现异常会停止调度，已完成场次保存在各自目录。
 
+## Loc-Bench 多步定位实跑
+
+固定 20 题在 8,192 输入预算下完成三组共 60 场。文件 Acc@5 为 none 8/20、truncate 17/20、memory 16/20，工作记忆实际写入 7 题、21 轮。逐组用量、结算金额和同题变化见[多步定位报告](locbench-multistep20/report.md)。
+
 ## 既有会话验证
 
 上一版提交 `e2bd051` 的 25 项本地 CPU 测试通过，脚本回复的 Docker 冒烟在第 1 步中断并成功恢复。该结果属于会话功能的历史验证。更新后的定位指标与预算回归已通过。

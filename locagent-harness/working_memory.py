@@ -124,6 +124,10 @@ def tool_items(fn, content):
     if success and name in SEARCH:
         for path in candidates(result):
             yield "candidate_file", path
+    if success and name in {"search_text", "locagent_retrieve"} and isinstance(obj.get("text"), str):
+        pattern = r"^([^:\n]+):\d+: " if name == "search_text" else r"^path=([^;\n]+); lines=\d+-\d+;"
+        for path in re.findall(pattern, obj["text"], re.M):
+            yield "candidate_file", path
     if success and name in {"read", "read_file", "edit"} and isinstance(args.get("path"), str):
         yield ("edited_file" if name == "edit" else "candidate_file"), args["path"]
     if name != "bash" or not isinstance(args.get("command"), str):

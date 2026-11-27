@@ -1,0 +1,140 @@
+"""Paired read-only localization with per-request context control."""
+import json
+
+from bindings import CONFIG, HOME
+from experiments.sdk_finish_selfcheck_v7.finish_policy import SELF_CHECK_INSTRUCTION, validate_finish
+from locagent_e2e.locator_policy import SDK_SYSTEM
+from readonly_agent.control import budget_notice
+from readonly_agent.core import BASE, RETRIEVE, FileTools, Limits, encoded
+from readonly_agent.deepseek_wire import finish_message_schema, strict_json, structured_finish
+from session_store import safe
+
+
+LIMITS = Limits(max_requests=12, max_output_tokens=2048, page_bytes=4096,
+                source_bytes=96 * 1024, max_tool_calls=64)
+INPUT = 8192
+ARMS = ("none", "truncate", "memory")
+TOKENIZER = HOME / "runs/tokenizer-flash-1017"
+
+
+class FlashCounter:
+    source = "deepseek-ai/DeepSeek-V4.1-Flash-1017@08c8657; chat template"
+    def __init__(self, directory=TOKENIZER):
+        from jinja2.sandbox import ImmutableSandboxedEnvironment
+        from tokenizers import Tokenizer
+        from phase6_repair import verified_bytes
+        vocab = verified_bytes(directory / "tokenizer.json", "c90dfa01249db1be4245780a052ede752e1361c612ac6d08e2bdada7d599476b")
+        template = verified_bytes(directory / "chat_template.jinja", "95b7033a693b321ceaefb6f89ad07d1e0cf2b095305711f934a4ac649456739d")
+        self.tokenizer = Tokenizer.from_buffer(vocab)
+        env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=["jinja2.ext.loopcontrols"])
+        env.filters["tojson"] = lambda x: json.dumps(x, ensure_ascii=False)
+        self.template = env.from_string(template.decode())
+
+    def __call__(self, body):
+        messages = []
+        for msg in body["messages"]:
+            if msg.get("tool_calls"):
+                calls = []
+                for c in msg["tool_calls"]:
+                    fn = c["function"]
+                    calls.append(dict(c, function=dict(fn, arguments=json.loads(fn["arguments"]))))
+                msg = dict(msg, tool_calls=calls)
+            messages.append(msg)
+        prompt = self.template.render(messages=messages, tools=body["tools"], thinking_mode="chat",
+                                      add_generation_prompt=True)
+        count = len(self.tokenizer.encode(prompt, add_special_tokens=False).ids)
+        # The API may add framing (up to 9 tokens in 309 previous Loc-Bench requests).
+        # Standalone working-memory measurements have no tool schema or server framing.
+        return count + (64 + 2 * len(messages) if body["tools"] else 0)
+
+
+def schemas():
+    entries = [dict(name=t["name"], description=t["description"], parameters=t["input_schema"])
+               for t in BASE + [RETRIEVE]]
+    entries.append(dict(name="finish", description="Submit the ranked localization result.",
+                        parameters=dict(type="object", properties={"message": finish_message_schema()},
+                                        required=["message"], additionalProperties=False)))
+    return [dict(type="function", function=entry) for entry in entries]
+
+
+def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS):
+    tools = FileTools(snapshot, retriever)
+    offered = schemas()
+    history = [dict(role="system", content=SDK_SYSTEM + "\n" + SELF_CHECK_INSTRUCTION +
+                         "\nLimit the answer to file localization and concise evidence for the ranking."),
+               dict(role="user", content=issue)]
+    used = calls = memory_rounds = 0
+    compressed, call_ids = set(), set()
+    def event(kind, **fields):
+        wire.log.append(dict(event=kind, step=step, **fields))
+        if kind == "compression":
+            compressed.add(step)
+
+    files = []
+    for step in range(1, limits.max_requests + 1):
+        closing = step == limits.max_requests or calls >= limits.max_tool_calls or limits.source_bytes-used < 64
+        notice = budget_notice(turn=step, maximum=limits.max_requests, tool_calls_left=limits.max_tool_calls-calls,
+                               source_bytes_left=limits.source_bytes-used, closing=closing)
+        active = offered[-1:] if closing else offered
+        body = dict(model=CONFIG["model"], temperature=CONFIG["temperature"], thinking=CONFIG["thinking"],
+                    tools=active, messages=history + [dict(role="user", content=notice)], stream=False,
+                    tool_choice={"type":"function","function":{"name":"finish"}} if closing else "auto",
+                    max_tokens=limits.max_output_tokens)
+        request, size = budget.preview(body, event)
+        if size > budget.tokens:
+            status = "context_limit"
+            break
+        memory_rounds += any(m.get("name") == "working_memory" for m in request["messages"])
+        event("request", body=request)
+        raw = wire.exchange(request)
+        receipt = wire.records[-1]
+        event("response", usage=receipt["usage"], settled_nanocny=receipt["settled_nanocny"])
+        if receipt["usage"]["prompt_tokens"] > budget.tokens:
+            raise ValueError("provider_input_exceeds_hard_limit")
+        choices = raw["choices"]
+        if len(choices) != 1 or choices[0]["finish_reason"] != "tool_calls":
+            raise ValueError("unexpected_paid_response")
+        response = choices[0]["message"]
+        batch = response["tool_calls"]
+        if not 1 <= len(batch) <= 16 or response["role"] != "assistant":
+            raise ValueError("invalid_paid_tool_calls")
+        history.append(dict(role="assistant", content=response.get("content"), tool_calls=batch))
+        names = {entry["function"]["name"] for entry in active}
+        for call in batch:
+            fn = call["function"]
+            name, args = fn["name"], strict_json(fn["arguments"])
+            if name not in names or not call["id"] or call["id"] in call_ids or not isinstance(args, dict):
+                raise ValueError("invalid_paid_tool_call")
+            call_ids.add(call["id"])
+            if name == "finish":
+                if len(batch) != 1:
+                    raise ValueError("mixed_finish")
+                files = validate_finish(structured_finish(args["message"]), snapshot)["files"]
+                status = "completed"
+                break
+            capacity = min(limits.page_bytes, limits.source_bytes-used)
+            result = None
+            if calls < limits.max_tool_calls and capacity >= 64:
+                calls += 1
+                try:
+                    result = tools.respond(name, args, capacity)
+                except (ValueError, KeyError, TypeError) as exc:
+                    result = {"error": type(exc).__name__}
+            if result is None:
+                result = {"error": "investigation_closed"}
+            result = safe(result, wire.log.secrets)
+            data = encoded(result)
+            if len(data) > capacity:
+                # No evidence bytes remain even for an error envelope.
+                data = b""
+            used += len(data)
+            msg = dict(role="tool", tool_call_id=call["id"], content=data.decode())
+            event("tool_result", message=msg, bytes=len(data), cumulative_bytes=used)
+            history.append(msg)
+        else:
+            continue
+        break
+    return dict(status=status, files=files, steps=len(wire.records),
+                tokens=sum(r["usage"]["total_tokens"] for r in wire.records),
+                settled_nanocny=sum(r["settled_nanocny"] for r in wire.records),
+                compression_rounds=len(compressed), working_memory_rounds=memory_rounds, evidence_bytes=used)
