@@ -180,7 +180,9 @@ class Budget:
                 if after >= count:
                     messages[start:start + len(replacement)] = old
                     return
-                event("compression", before_tokens=count, after_tokens=after,
+                detail = {"original_messages": old, "replacement_messages": replacement} if getattr(
+                    event, "capture_changes", False) else {}
+                event("compression", before_tokens=count, after_tokens=after, **detail,
                       message_types=sorted({m["role"] for m in old}),
                       tokenizer=self.count.source)
                 count = after
@@ -211,7 +213,10 @@ class Budget:
                         replace(i, start, [dict(role="user", content=self.strategy.history(group))])
                         if count <= self.tokens:
                             break
-        event("token_count", input_tokens=count, budget=self.tokens, tokenizer=self.count.source)
+        snapshot = {}
+        if getattr(event, "capture_changes", False):
+            snapshot["working_memory"] = next((m["content"] for m in messages if m.get("name") == "working_memory"), None)
+        event("token_count", input_tokens=count, budget=self.tokens, tokenizer=self.count.source, **snapshot)
         return body, count
 
     def prepare(self, body, event):

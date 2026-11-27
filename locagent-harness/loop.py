@@ -89,6 +89,8 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
         log.write(json.dumps(row, ensure_ascii=False) + "\n")
         log.flush()
 
+    event.capture_changes = continuation is not None
+
     def fingerprint():
         try:
             return diff_fingerprint(tools.box)
@@ -213,7 +215,8 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                     content = ctx.clip_result(original)
                     if content != original:
                         total_clips += 1
-                        event("tool_clipped", name=fn["name"], original_chars=len(original), sent_chars=len(content))
+                        detail = {"original_content": original, "replacement_content": content} if event.capture_changes else {}
+                        event("tool_clipped", name=fn["name"], original_chars=len(original), sent_chars=len(content), **detail)
                 if signals and fn["name"] != "update_repair_notes":
                     observations.append((fn["name"], args, result))
                     if fn["name"] in ("bash", "edit"):

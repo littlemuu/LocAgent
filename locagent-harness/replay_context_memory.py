@@ -191,7 +191,7 @@ def derived(stats):
     return row
 
 
-def score(replayed, arm_dir, label_file):
+def score(replayed, arm_dir, label_file, viewer_details=None):
     # Labels and final patches are opened only after ALL candidate contexts have been fixed.
     with label_file.open() as f:
         labels = {r["instance_id"]: r for r in csv.DictReader(f) if r["arm"] == "R1"}
@@ -208,8 +208,16 @@ def score(replayed, arm_dir, label_file):
         gold = json.loads(label["gold_files"])
         features = facts(pool, gold, files)
         statistics = {}
+        if viewer_details is not None:
+            from viewer_redact import clean
+            anchors, display_rounds = {}, []
+            def references(groups):
+                return [[anchors.setdefault(item, len(anchors)) for item in sorted(group)] for group in groups]
         for turn in rounds:
             before = evidence(turn["original"], features, original=True)
+            if viewer_details is not None:
+                display = dict(before=turn["before"], seen=references(before), budgets={})
+                display_rounds.append(display)
             # Multiple arms share tool-stage contexts; score identical views once.
             cache = {}
             def scored(indices):
@@ -222,8 +230,15 @@ def score(replayed, arm_dir, label_file):
                 middle = scored(turn["midpoint"].get(key, turn["original"]))
                 stats.update(stage_losses(before, middle, final))
                 stats["working_memory_rounds"] += int(key[1] == "memory" and key[0] in turn["memory_budgets"])
+                if viewer_details is not None and key[1] in ("truncate", "memory"):
+                    kept_items = [b & a for b, a in zip(before, final)]
+                    display["budgets"].setdefault(key[0], {})[key[1]] = dict(
+                        after=after, compressed=changed, kept=references(kept_items))
                 kept = retention(before, final)
                 add_round(stats, turn["before"], after, key[0], changed, kept)
+        if viewer_details is not None:
+            viewer_details.append(dict(instance_id=ident, trajectory_sha256=digest, anchors=clean(list(anchors)),
+                                       rounds=display_rounds))
         variants = []
         for (limit, arm), stats in statistics.items():
             stats.update(trajectories=1, triggered_trajectories=int(stats["triggered_rounds"] > 0))
@@ -518,6 +533,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--workers", type=int, default=4)
+    p.add_argument("--viewer-details", action="store_true", help="Also save the scored per-round anchor sets")
     args = p.parse_args()
     sys.addaudithook(offline)
     ids = json.loads((BATCH / "plan.json").read_bytes())["instances"]
@@ -526,7 +542,8 @@ def main():
     arm_dir = BATCH / "R1"
     with ProcessPoolExecutor(args.workers) as workers:
         replayed = list(workers.map(replay_case, (arm_dir / i for i in ids)))
-    cases, summary = score(replayed, arm_dir, LABELS)
+    details = [] if args.viewer_details else None
+    cases, summary = score(replayed, arm_dir, LABELS, details)
     args.output.mkdir(exist_ok=True, parents=True)
     for name, data in (("per-case", cases), ("summary", dict(arm="R1", keep_turns=KEEP,
                          tokenizer=sorted({r["tokenizer"] for r in cases}), results=summary))):
@@ -535,6 +552,10 @@ def main():
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)+"\n")
         tmp.replace(path)
     (args.output / "report.md").write_text(report(cases, summary)+"\n"+memory_appendix(replayed, arm_dir)+"\n"+appendix(replayed, arm_dir))
+    if details is not None:
+        temp = args.output / "round-evidence.tmp"
+        temp.write_text(json.dumps(dict(kinds=KINDS, cases=details), separators=(",", ":"), ensure_ascii=False))
+        temp.replace(args.output / "round-evidence.json")
     print(f"Scored {len(cases)} trajectories, {sum(r['rounds'] for r in cases)} rounds.")
 
 

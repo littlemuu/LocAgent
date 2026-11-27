@@ -134,6 +134,7 @@ def execute(path, config=None, *, credentials=None, ledger=None):
         key = dotenv_values(credentials, interpolate=False).get("DEEPSEEK_API_KEY")
         if not key or any(c.isspace() for c in key):
             raise ValueError("Invalid credential file")
+    resuming = config is None
     with writer(path, new=config is not None, secrets=(key,)) as log:
         if config is None:
             config, state, pending, result = restore_point(records(path))
@@ -160,6 +161,8 @@ def execute(path, config=None, *, credentials=None, ledger=None):
                 continuation.restore()
             else:
                 box.start()
+            if resuming:
+                log.append(dict(event="resume", checkpoint_step=state["step"] if state else 0))
             with TemporaryDirectory() as scratch:
                 tools = Tools(box, Locator(task, box, Path(scratch)))
                 try:

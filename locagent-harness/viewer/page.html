@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>会话查看器 · Context Atlas</title>
+  <style>/* VIEWER_STYLE */</style>
+</head>
+<body>
+  <aside>
+    <div class="brand"><span class="logo"><i></i><i></i><i></i></span>Context Atlas</div>
+    <div class="workspace">
+      <span class="repo-mark">L</span>
+      <div><strong>LocAgent</strong><small>OpenHands harness</small></div>
+    </div>
+    <nav aria-label="主导航">
+      <a href="#list" id="navList"></a>
+      <a href="#compare" id="navCompare"></a>
+    </nav>
+    <div class="aside-bottom"><i class="dot"></i> 离线工作区 <span>LOCAL</span></div>
+  </aside>
+  <main>
+    <header>
+      <div id="crumb"></div>
+      <div class="readonly"><span class="dot"></span>本地只读</div>
+    </header>
+    <section id="app"></section>
+  </main>
+  <script type="application/json" id="data">/* VIEWER_DATA */</script>
+  <script>/* VIEWER_APP */</script>
+</body>
+</html>

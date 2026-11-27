@@ -9,6 +9,29 @@
 
 本分支以原 LocAgent 的 `master` 为父提交，保留其源码、许可证和历史，并加入本地 OpenHands 项目的代码、测试、各版本冻结副本与实验脚本。原默认分支不变。历史实验授权已消费；仓库中保留授权记录不代表允许再次运行付费实验。
 
+## 本地会话查看器
+
+在仓库根目录运行以下命令，生成可直接打开的单文件 HTML。生成器只使用 Python 标准库（macOS / Linux），无需安装前端依赖、启动服务或提供凭证。浏览器在本地切换轮次，刷新数据时重新生成页面即可。
+
+```sh
+python3 -B locagent-harness/session_viewer.py
+open locagent-harness/runs/session-viewer/index.html
+```
+
+Linux 可用 `xdg-open` 或从文件管理器打开同一文件。用 `--runs DIR`、`--replay DIR`、`--output FILE.html` 可覆盖默认路径。页面从 `locagent-harness/runs/<id>.jsonl` 读取 harness 会话，也识别已有的 `runs/locbench-memory60-*/<题目>/<策略>/session.jsonl`。缺少终态的日志显示为中断，详情注明进程状态未知。相同轮次在 resume 后重做时展示最后一次尝试，已记录的同一轮回执按轮去重。总 token 使用回执的输入与输出之和，缺回执的统计显示【待确认】。
+
+**演示路径**　列表搜索 `dask__dask-10796/memory`，打开第 9 轮查看 8,192 预算线、3 条新增记忆和归档原文。策略对比选择 `sphinx-doc__sphinx-8551`、8,192 预算、第 28 轮，可展开查看两组保留和丢失的锚点。三张实际页面截图见[列表](locagent-harness/docs/session-viewer/list.png)、[详情](locagent-harness/docs/session-viewer/session.png)和[对比](locagent-harness/docs/session-viewer/compare.png)。
+
+策略对比读取 `docs/offline-replay-r1/per-case.json` 和 `round-evidence.json`，按轨迹 ID、摘要及轮数匹配。后者保存原评分器已计算的逐轮可见项和保留项。旧回放只有逐轨迹汇总时，仍可查看汇总，逐轮内容显示【待确认】。如需从原始归档重新导出逐轮证据，可使用已有离线回放环境：
+
+```sh
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/replay_context_memory.py \
+  --viewer-details --output locagent-harness/runs/viewer-offline-export
+python3 -B locagent-harness/session_viewer.py --replay locagent-harness/runs/viewer-offline-export
+```
+
+新的 harness 日志在压缩事件中保存替换前后内容，预算事件保存当轮记忆快照。对于旧日志，页面只在已有 checkpoint 或工具记录足以比对时展示整轮原文差异。工作记忆按条目比较，具有稳定身份的测试命令、最后一个完整栈或带 ID 的条目可以显示为修改；其他不同条目分别列为新增、删除。测试使用显式标记为示例的 fixture。
+
 ## 阶段 1 历史说明
 
 以下段落保留阶段 1 当时的状态，不代表当前实验进度。
