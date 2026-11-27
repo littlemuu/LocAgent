@@ -93,10 +93,22 @@ function memPanel(r) {
   if(r.memory_text)body+=fold("查看 working_memory 全文",pre(r.memory_text));
   return panel("工作记忆",body,'<span class="counter">'+r.memory.length+' 项</span>');
 }
+function compressionText(messages) {
+  if (!Array.isArray(messages)) return pretty(messages);
+  return messages.map(message=>{
+    const content = message.content;
+    if (typeof content !== "string") return pretty(message);
+    try {
+      const parsed = JSON.parse(content);
+      if (typeof parsed?.text === "string") return parsed.text;
+    } catch {} // Truncated tool fragments can be plain text.
+    return content;
+  }).join("\n\n");
+}
 function compressionPanel(r){
   if(!r.changes.length)return panel("压缩记录",empty("本轮没有记录压缩事件。"));
   let body='<div class="change-list">'+r.changes.map(c=>'<div class="tools"><strong>'+esc((c.roles||[]).join(" / ")||unknown)+'</strong> <span class="counter">'+(c.original_chars!=null?fmt(c.original_chars)+" → "+fmt(c.sent_chars)+" 字符":fmt(c.before)+" → "+fmt(c.after)+" token")+'</span>'+
-    (c.original!=null?fold("查看原文与替换内容",pre(c.original)+pre(c.replacement)):"")+'</div>').join("")+'</div>';
+    (c.original!=null?fold("查看原文与替换内容",'<div class="before-after"><div><b>压缩前原文</b>'+pre(compressionText(c.original))+'</div><div><b>替换后内容</b>'+pre(compressionText(c.replacement))+'</div></div>'+fold('查看完整事件消息 JSON',pre(c.original)+pre(c.replacement))):"")+'</div>').join("")+'</div>';
   if(r.legacy.length)body+=fold("查看归档原文与最终请求差异（整轮）",r.legacy.map(c=>pre(c.original)+pre(c.replacement)).join(""));
   else if(r.changes.some(c=>c.original==null))body+=empty(unknown+" 旧日志没有保存该事件的完整原文。");
   return panel("压缩记录",body,'<span class="counter">'+r.changes.length+' 次</span>');
@@ -106,12 +118,13 @@ function sessionView(i,idx) {
   nav(false,"会话详情");
   const n=s.rounds.length, index=Math.max(0,Math.min(n-1,idx||0)),r=s.rounds[index];
   const points=s.rounds.map(t=>({...t,mark:t.changes.length>0,before:t.before??t.input}));
-  app.innerHTML=heading(s.id,s.source+(s.example?" · 示例":"")+"　/　"+(s.terminal||"日志未见终态，进程状态【待确认】"),'<a href="#list" class="back">← 会话列表</a>')+
+  app.innerHTML=heading(s.id,s.source+(s.example?" · 示例":"")+"　/　"+(s.terminal||(s.rounds.some(t=>t.interruption)?"已记录进程中断":"日志未见终态，进程状态【待确认】")),'<a href="#list" class="back">← 会话列表</a>')+
     '<div class="meta" style="margin:-8px 0 18px">'+tag(s.strategy)+pill(s.status)+'<span class="soft">预算 '+fmt(s.budget)+' token · '+n+' 轮 · 结算 '+money(s.cost)+'</span></div>';
   if(!r){app.innerHTML+=empty("尚无已记录的轮次。");return}
   app.innerHTML+=panel("上下文预算",chart(points,index,s.budget)+strip(points,index),legend)+
-    '<div class="roundtitle"><h2>第 '+r.step+' 轮</h2>'+buttons(index,n)+(r.resumed?'<span class="tag">恢复后</span>':'')+(r.attempts>1?'<span class="soft">第 '+r.attempts+' 次尝试</span>':'')+'</div>'+
+    '<div class="roundtitle"><h2>第 '+r.step+' 轮</h2>'+buttons(index,n)+(r.interruption?'<span class="pill warn">'+esc(r.interruption)+' 中断</span>':'')+(r.resumed?'<span class="tag memory">已恢复</span>':'')+(r.attempts>1?'<span class="soft">第 '+r.attempts+' 次尝试</span>':'')+'</div>'+
     '<div class="note" style="margin-bottom:15px">发送前计数 <b class="mono">'+fmt(r.input)+'</b> token　·　'+(r.sent?'已记录请求 · 回执输入 '+fmt(r.actual):'未记录发送请求')+'　·　'+esc(r.tokenizer??unknown)+'</div>'+
+    (r.reused_receipt?'<div class="note recovery">已复用已结算回执 <b class="mono">'+esc(r.reused_receipt)+'</b> · 恢复的工作记忆 SHA-256 <b class="mono">'+esc(r.restored_memory_sha256)+'</b></div>':'')+
     '<div class="grid"><div>'+memPanel(r)+'</div><div>'+compressionPanel(r)+panel("工具调用",r.tools.length?r.tools.map(c=>'<div class="tools"><b class="mono">'+esc(c.name)+'</b><div class="tool-snippet">'+esc(c.result??unknown)+'</div>'+fold("参数与结果摘要",pre(c.args)+pre(c.result))+'</div>').join(""):empty("本轮没有记录工具调用。"))+'</div></div>';
   bindSteps(j=>url("session",s.id,j+1));
 }

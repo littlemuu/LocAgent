@@ -32,6 +32,28 @@ python3 -B locagent-harness/session_viewer.py --replay locagent-harness/runs/vie
 
 新的 harness 日志在压缩事件中保存替换前后内容，预算事件保存当轮记忆快照。对于旧日志，页面只在已有 checkpoint 或工具记录足以比对时展示整轮原文差异。工作记忆按条目比较，具有稳定身份的测试命令、最后一个完整栈或带 ID 的条目可以显示为修改；其他不同条目分别列为新增、删除。测试使用显式标记为示例的 fixture。
 
+## Loc-Bench 中断恢复演示
+
+查看已经完成的实跑可以直接打开[中文报告与三张截图](locagent-harness/docs/resume-demo/report.md)。在本机从仓库根目录运行以下命令可只读回放这次会话，并刷新静态页面。
+
+```sh
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py replay resume-memory-demo-20261127
+python3 -B locagent-harness/session_viewer.py
+open locagent-harness/runs/session-viewer/index.html
+```
+
+要**新开一次付费演示**，在已有 Loc-Bench 固定 20 题数据、冻结 tokenizer 和实验虚拟环境的机器上运行：
+
+```sh
+scripts/demo_resume.sh
+```
+
+脚本新建带时间戳的会话，选用 `dask__dask-10796`、`memory` 策略和 8,192 输入预算。启动与恢复共用 ¥0.50 的会话账本。凭证从现有的 `~/.config/locagent/deepseek.env` 读取；若位置不同，可用 `CREDENTIALS` 指定文件路径。要同时截图，可设置 `SCREENSHOTS_DIR` 并使用本地 Node.js 和 Chrome。
+
+1. `session.py locate` 等到含工作记忆的压缩请求结算、工具尚未执行时向自身发 SIGINT。脚本检查退出码 130，保存中断日志前缀的摘要及已结算回执。
+2. `session.py resume <id>` 从原账本和检查点继续。`session.py replay <id>` 导出完整回放。
+3. 脚本逐笔核对请求和回执、比对工作记忆、封存预测后评分，写入 `locagent-harness/runs/<id>/verification.json`，并生成查看器页面。新运行的轮数、中断点和花费取决于模型实际回复。若未到达演示中断点，脚本保留日志并退出。
+
 ## 阶段 1 历史说明
 
 以下段落保留阶段 1 当时的状态，不代表当前实验进度。

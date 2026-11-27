@@ -913,3 +913,9 @@ button.back {
 .tools strong {
   font-size:12px
 }
+
+.recovery { margin-bottom: 14px; overflow-wrap: anywhere; background: #e5f4ec; }
+.change-list:has(details[open]) { max-height: none; }
+.before-after { display: grid; gap: 8px; margin: 8px 0; }
+.before-after b { font-size: 11px; color: var(--muted); }
+.before-after pre { max-height: 120px; }

@@ -52,10 +52,17 @@ class Transport:
         calls = self.ledger.read()["calls"]
         tag = f"{account}:{self.step}"
         prior = next((c for c in calls if c["context"] == tag and c["status"] != "not_sent"), None)
+        if self.pending and not prior:
+            raise RuntimeError("Saved receipt has no matching ledger entry")
         if prior:
             if not self.pending or self.pending["sequence"] != prior["sequence"]:
                 raise RuntimeError("Missing confirmed reply. Reconcile the reserved request before continuing.")
             raw = self.pending["body"]
+            if self.config.get("mode") == "locbench":
+                if prior["status"] == "received" and prior.get("response_id") != raw.get("id"):
+                    raise ValueError("ledger_reply_id_mismatch")
+                self.log.append(dict(event="provider_reuse", step=self.step, sequence=prior["sequence"],
+                                     response_id=raw.get("id")))
             elapsed = self.pending["elapsed"]
             self.pending = None
         else:
@@ -66,6 +73,8 @@ class Transport:
             prior = self.ledger.reserve(len(data), body["max_tokens"], tag)
             start = monotonic()
             with httpx.Client(trust_env=False, timeout=120) as client:
+                if self.config.get("mode") == "locbench":
+                    self.log.append(dict(event="provider_dispatch", step=self.step, sequence=prior["sequence"]))
                 response = client.post(CONFIG["endpoint"], content=data, headers={
                     "Content-Type": "application/json", "Authorization": "Bearer " + self.key})
                 if response.status_code != 200:
@@ -147,6 +156,9 @@ def execute(path, config=None, *, credentials=None, ledger=None):
             log.append(dict(event="session", **config))
         if not config["scripted"] and not key:
             raise ValueError("Resume requires --credentials")
+        if config.get("mode") == "locbench":
+            from locbench_continuation import execute_locator
+            return execute_locator(path, config, log, state, pending, resuming, key, Transport)
         if not ledger and not config["scripted"]:
             ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"])
         task = config["task"]
@@ -212,6 +224,15 @@ def main():
     mode.add_argument("--scripted", action="store_true")
     mode.add_argument("--credentials", type=Path)
     budget_flags(start)
+    locate = commands.add_parser("locate", help="Start a checkpointed read-only Loc-Bench 20 session")
+    locate.add_argument("--id", required=True)
+    locate.add_argument("--session-id", default=uuid4().hex)
+    locate.add_argument("--credentials", type=Path, required=True)
+    locate.add_argument("--strategy", choices=["none", *STRATEGIES], default="memory")
+    locate.add_argument("--limit-cny", type=float, required=True)
+    locate.add_argument("--context-tokens", type=int, default=8192)
+    locate.add_argument("--demo-sigint", action="store_true",
+                        help="Send SIGINT to this process after settling a compressed working-memory request")
     resume = commands.add_parser("resume")
     resume.add_argument("session_id")
     resume.add_argument("--credentials", type=Path)
@@ -231,6 +252,12 @@ def main():
             p.error("Expected a finite positive spending limit")
         config = configuration(args, args.session_id, task, inspect_image("docker", image_name(args.id))["id"],
                                args.strategy)
+    if args.command == "locate":
+        if not math.isfinite(args.limit_cny) or args.limit_cny <= 0 or not 0 < args.context_tokens <= 8192:
+            p.error("Expected a positive cost ceiling and at most 8192 input tokens")
+        config = dict(mode="locbench", scripted=False, session_id=args.session_id, instance_id=args.id,
+                      strategy=args.strategy, context_tokens=args.context_tokens, keep_turns=3,
+                      limit_cny=args.limit_cny, demo_sigint=args.demo_sigint)
     print(path, flush=True)
     print(execute(path, config, credentials=args.credentials)["status"])
 

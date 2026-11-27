@@ -97,6 +97,15 @@ def parse_session(path, batch=False):
             result = row
             terminal = row.get("status")
             status = STATUS.get(terminal)
+        elif kind == "interrupted" and step in turns:
+            turns[step]["interruption"] = row.get("signal")
+        elif kind == "resume" and row.get("prepared_step") in turns:
+            # This checkpoint resumes an already prepared request, including its compression log.
+            turn = turns[row["prepared_step"]]
+            turn["resumed"] = True
+            turn["restored_memory_sha256"] = row.get("memory_sha256")
+        elif kind == "provider_reuse" and step in turns:
+            turns[step]["reused_receipt"] = row.get("response_id")
         elif kind == "resume" or (kind == "config" and previous_config):
             resumed = fresh_attempt = True
         if kind == "config":
@@ -181,7 +190,7 @@ def parse_session(path, batch=False):
     return clean(dict(id=config.get("session_id", run_id), strategy=config.get("strategy", path.parent.name if batch else None),
                       budget=budget, status=status, terminal=terminal, rounds=rounds,
                       tokens=result.get("tokens", total(0)), cost=result.get("settled_nanocny", total(1)),
-                      source="Loc-Bench" if batch else ("脚本会话" if config.get("scripted") else "Harness"),
+                      source="Loc-Bench" if batch or config.get("mode") == "locbench" else ("脚本会话" if config.get("scripted") else "Harness"),
                       example=config.get("example") is True))
 
 

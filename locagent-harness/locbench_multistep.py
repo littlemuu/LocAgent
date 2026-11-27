@@ -57,7 +57,7 @@ def schemas():
     return [dict(type="function", function=entry) for entry in entries]
 
 
-def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS):
+def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None):
     tools = FileTools(snapshot, retriever)
     offered = schemas()
     history = [dict(role="system", content=SDK_SYSTEM + "\n" + SELF_CHECK_INSTRUCTION +
@@ -65,13 +65,25 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS):
                dict(role="user", content=issue)]
     used = calls = memory_rounds = 0
     compressed, call_ids = set(), set()
+    state = continuation.state if continuation else None
+    start = state["step"] if state else 1
+    if state:
+        history = state["messages"]
+        calls, used, memory_rounds = state["calls"], state["used"], state["memory_rounds"]
+        compressed, call_ids = set(state["compressed"]), set(state["call_ids"])
+        reader = tools.line_reader
+        reader.nonce = state["reader_nonce"]
+        reader.issued = {cursor: (tuple(binding), position)
+                         for cursor, (binding, position) in state["issued"].items()}
+
     def event(kind, **fields):
         wire.log.append(dict(event=kind, step=step, **fields))
         if kind == "compression":
             compressed.add(step)
 
+    event.capture_changes = continuation is not None
     files = []
-    for step in range(1, limits.max_requests + 1):
+    for step in range(start, limits.max_requests + 1):
         closing = step == limits.max_requests or calls >= limits.max_tool_calls or limits.source_bytes-used < 64
         notice = budget_notice(turn=step, maximum=limits.max_requests, tool_calls_left=limits.max_tool_calls-calls,
                                source_bytes_left=limits.source_bytes-used, closing=closing)
@@ -80,17 +92,30 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS):
                     tools=active, messages=history + [dict(role="user", content=notice)], stream=False,
                     tool_choice={"type":"function","function":{"name":"finish"}} if closing else "auto",
                     max_tokens=limits.max_output_tokens)
-        request, size = budget.preview(body, event)
+        if state and step == start:
+            request, size = state["prepared_request"], state["input_tokens"]
+        else:
+            request, size = budget.preview(body, event)
         if size > budget.tokens:
             status = "context_limit"
             break
-        memory_rounds += any(m.get("name") == "working_memory" for m in request["messages"])
-        event("request", body=request)
+        if continuation and not (state and step == start):
+            request = safe(request, wire.log.secrets)
+            continuation.save(step, messages=history, prepared_request=request, input_tokens=size,
+                              calls=calls, used=used, memory_rounds=memory_rounds,
+                              compressed=sorted(compressed), call_ids=sorted(call_ids),
+                              reader_nonce=tools.line_reader.nonce, issued=tools.line_reader.issued)
+        has_memory = any(m.get("name") == "working_memory" for m in request["messages"])
+        memory_rounds += has_memory
+        if not (continuation and wire.pending):
+            event("request", body=request)
         raw = wire.exchange(request)
         receipt = wire.records[-1]
         event("response", usage=receipt["usage"], settled_nanocny=receipt["settled_nanocny"])
         if receipt["usage"]["prompt_tokens"] > budget.tokens:
             raise ValueError("provider_input_exceeds_hard_limit")
+        if continuation:
+            continuation.after_response(step, has_memory and step in compressed, receipt)
         choices = raw["choices"]
         if len(choices) != 1 or choices[0]["finish_reason"] != "tool_calls":
             raise ValueError("unexpected_paid_response")
