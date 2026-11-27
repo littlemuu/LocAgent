@@ -11,6 +11,7 @@ import shlex
 import sys
 
 from context_budget import Budget, Counter, STRATEGIES, packed
+from diagnostics import DIAGNOSTIC, strings
 
 HOME = Path(__file__).resolve().parent
 BATCH = HOME / "runs/phase6/formal-cloud-20261124/locagent-harness/runs/phase6/formal"
@@ -18,14 +19,6 @@ LABELS = HOME.parent / "docs/phase7-failure-table.csv"
 BUDGETS = (4096, 8192, 16384)
 ARMS = ("none", *STRATEGIES)
 KEEP = 3
-DIAGNOSTIC = re.compile(
-    r'^Traceback \(most recent call last\)|^File "[^"]+", line \d+|'
-    r'^(?:[\w.]*?(?:Error|Exception)|StopIteration|KeyboardInterrupt)(?=:|$)|'
-    r'^(?:ERROR|FAILED|FAIL|FATAL)\b|^E\s{2,}\S|^(?:fatal|error):\s|'
-    r"^[\w./:-]+: (?:error:|command not found|No such file or directory|Permission denied)"
-)
-VALUE_START = re.compile(r'(?:^|[,{])\s*"(?:stdout|stderr|error|source|content|arguments)"\s*:\s*"')
-VALUE_END = re.compile(r'"\s*(?=[,}\]])')
 
 
 def offline(event, args):
@@ -54,28 +47,6 @@ class RoundCount:
         if key not in self.cache:
             self.cache[key] = self.counter(body)
         return self.cache[key]
-
-
-def strings(value):
-    if isinstance(value, dict):
-        for key, item in value.items():
-            yield key
-            yield from strings(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from strings(item)
-    elif isinstance(value, str):
-        if value.lstrip().startswith(("{", "[")):
-            try:
-                parsed = json.loads(value)
-            except ValueError:
-                # Clipped tool output can be a fragment of the original JSON.
-                value = VALUE_END.sub("\n", VALUE_START.sub("\n", value))
-                value = value.replace(r'\n', '\n').replace(r'\"', '"')
-            else:
-                yield from strings(parsed)
-                return
-        yield value
 
 
 def visible(message):
@@ -181,7 +152,8 @@ def retention(before, after):
 
 def add_round(stats, pre, post, limit, triggered, retained):
     stats.update(rounds=1, triggered_rounds=int(triggered), tokens_before=pre, tokens_after=post,
-                 over_before=int(pre > limit), over_after=int(post > limit))
+                 over_before=int(pre > limit), over_after=int(post > limit),
+                 triggered_over_after=int(triggered and post > limit))
     for k, (seen, kept) in retained.items():
         stats[k+"_seen"] += seen
         stats[k+"_kept"] += kept
@@ -236,6 +208,89 @@ def score(replayed, arm_dir, label_file):
     return cases, [dict(budget=k[0], strategy=k[1], **derived(v)) for k,v in totals.items()]
 
 
+def appendix(replayed, arm_dir):
+    from session_store import safe
+
+    # Draw from all diagnostic-triggered rounds, independent of scores or labels.
+    by_id = {record[0]: record for record in replayed}
+    used_cases, samples = set(), []
+    for limit, quota in zip(BUDGETS, (7, 7, 6)):
+        candidates = []
+        for ident, _, rounds, *_ in replayed:
+            for step, turn in enumerate(rounds, 1):
+                after, changed, _ = turn["candidates"][limit, "diagnostic"]
+                if changed:
+                    rank = sha256(f"diag-appendix-v1/{limit}/{ident}/{step}".encode()).digest()
+                    candidates.append((rank, ident, step, after))
+        selected = 0
+        for _, ident, step, after in sorted(candidates):
+            if ident not in used_cases:
+                used_cases.add(ident)
+                samples.append((limit, ident, step, after))
+                selected += 1
+                if selected == quota:
+                    break
+        if selected != quota:
+            raise ValueError("Insufficient distinct triggered trajectories for appendix")
+
+    sensitive = re.compile(r"(?i)credential|password|passwd|secret|api.?key|authorization|"
+                           r"bearer|private.key|access.token|-----BEGIN|[A-Za-z0-9_+/=-]{32,}")
+    metadata = {"stdout", "stderr", "exit_code", "elapsed_seconds", "[diagnostics]", "[truncated]"}
+    def excerpt_lines(message, anchors):
+        text = safe(visible(message)[1])
+        lines = [line for line in text.splitlines() if line.strip() and line.strip() not in metadata
+                 and not re.fullmatch(r"[\s\d.]+", line) and not sensitive.search(line)]
+        matching = [line for line in lines if line.strip() in anchors]
+        diagnostic = [line for line in lines if DIAGNOSTIC.search(line.strip())]
+        chosen = (matching or diagnostic or lines)[:3]
+        return "\n".join("    " + (line[:160] + "…" if len(line) > 160 else line) for line in chosen
+                         ) or "    （无可展示摘行）"
+
+    lines = ["## 附录 · 20 个实际触发轮", "",
+             "在 diagnostic 实际触发的轮次中，按预算分层，以固定哈希排序抽取 7 / 7 / 6 轮，每条轨迹最多入选一次。"
+             "轮内选一个发生变化的旧工具结果，优先展示带诊断行的结果。每侧最多摘三行，优先选同一诊断锚点；长行与敏感片段经过省略。"
+             "若工具消息已并入早期对话摘要，压缩后栏展示实际摘要中的可见内容。token 数为整轮输入。"]
+    for number, (limit, ident, step, expected) in enumerate(samples, 1):
+        with (arm_dir / ident / "session.jsonl").open("rb") as stream:
+            body = next(r["body"] for r in map(json.loads, stream) if r["event"] == "request" and r["step"] == step)
+        count = RoundCount(Counter(body["model"]))
+        candidate, after = Budget(count, "diagnostic", limit, KEEP).preview(body, lambda *_a, **_kw: None)
+        if after != expected:
+            raise ValueError("Appendix replay differs from scored round")
+        tools = {m["tool_call_id"]: m for m in candidate["messages"] if m["role"] == "tool"}
+        history = next((m for m in candidate["messages"] if m["role"] == "user"
+                        and m["content"].startswith("[Earlier turns truncated]")), None)
+        pairs = []
+        for msg in body["messages"]:
+            if msg["role"] == "tool":
+                post = tools.get(msg["tool_call_id"], history)
+                if post is not None and post != msg:
+                    anchors = {l.strip() for l in visible(msg)[1].splitlines() if DIAGNOSTIC.search(l.strip())}
+                    pairs.append((msg, post, anchors))
+        if pairs:
+            old, new, anchors = next((p for p in pairs if p[2]), pairs[0])
+        else:
+            # A whole-turn replacement may remove only earlier non-tool messages.
+            old = body["messages"][2]
+            new, anchors = history, set()
+        _, pool, turns, *_ = by_id[ident]
+        turn = turns[step-1]
+        features = facts(pool, (), ())
+        original_errors = evidence(turn["original"], features, original=True)[2]
+        counts = {}
+        for arm in ("truncate", "diagnostic"):
+            indices = turn["candidates"][limit, arm][2]
+            counts[arm] = len(original_errors & evidence(indices, features, original=False)[2])
+        comparison = (f"整轮可见的 {len(original_errors)} 条不同诊断行中，truncate 留下 {counts['truncate']} 条，"
+                      f"diagnostic 留下 {counts['diagnostic']} 条。") if original_errors else "整轮原始工具输出无规则命中的诊断行。"
+        lines += ["", f"### {number}. {ident} · 第 {step} 轮 · 预算 {limit:,}", "",
+                  f"整轮 {count(body):,} → {after:,} token。{comparison}", "", "压缩前摘行", "",
+                  excerpt_lines(old, anchors), "",
+                  "压缩后摘行" + ("（早期对话摘要）" if new is history else "（工具结果）"), "",
+                  excerpt_lines(new, anchors)]
+    return "\n".join(lines)+"\n"
+
+
 def report(cases, summary):
     steps = sum(r["rounds"] for r in cases)
     responses = sum(r["original_api_responses"] for r in cases)
@@ -266,17 +321,31 @@ def report(cases, summary):
         "",
         "每格为保留率（保留项数 / 压缩前可见项数）。不同策略的触发轮集合可以不同。none 无触发轮，三项均不适用。",
         "",
-        "| 预算 | 策略 | 金标路径 | 报错 / Traceback 行 | 最终补丁文件名 |",
-        "|---:|---|---:|---:|---:|",
+        "| 预算 | 策略 | 触发轮数 | 处理后仍超预算轮 | 金标路径 | 报错 / Traceback 行 | 最终补丁文件名 |",
+        "|---:|---|---:|---:|---:|---:|---:|",
     ]
     for r in summary:
-        if not r["triggered_rounds"]:
-            continue
         cells = []
         for k in ("gold_path", "error_line", "patch_filename"):
             n, d = (r[f"{k}_triggered_{field}"] for field in ("kept", "seen"))
             cells.append(f"{n/d:.2%}（{n:,}/{d:,}）" if d else "不适用")
-        lines.append(f"| {r['budget']:,} | {r['strategy']} | " + " | ".join(cells) + " |")
+        lines.append(f"| {r['budget']:,} | {r['strategy']} | {r['triggered_rounds']} | {r['triggered_over_after']} | "
+                     + " | ".join(cells) + " |")
+    lines += ["", "## diagnostic 相对 truncate 的变化", "",
+              "以下为全体轮次的百分点差（diagnostic 减 truncate）。正数表示该指标较高。", "",
+              "| 预算 | 压缩率 | 金标路径保留 | 报错行保留 | 补丁文件名保留 |",
+              "|---:|---:|---:|---:|---:|"]
+    by_key = {(r["budget"], r["strategy"]): r for r in summary}
+    for budget in BUDGETS:
+        diag, trunc = by_key[budget, "diagnostic"], by_key[budget, "truncate"]
+        changes = [f"{100*(diag[k]-trunc[k]):+.2f}" for k in
+                   ("compression_rate", "gold_path_retention", "error_line_retention", "patch_filename_retention")]
+        lines.append(f"| {budget:,} | " + " | ".join(changes) + " |")
+    lines += ["", "**保护与评分共用同一条 DIAGNOSTIC 规则。** 报错行保留率衡量规则所识别文本的逐行保真度，"
+              "其改善具有指标与策略同源的优势；泛化能力与真实定位收益【待确认】。"
+              "每条旧工具结果默认最多选取 32 行，超限时最后一个 Traceback 的完整栈和所有识别出的异常头优先保留，"
+              "必要时可突破 32 行；剩余名额给较新的诊断行。其他内容沿用 truncate 的首尾与关键行摘取。"
+              "若输入仍过长，早期轮沿用 truncate 的历史摘要，已经保护的行也可能在这一步丢失。"]
     lines += [
         "",
         "## 回放与评分口径",
@@ -301,17 +370,17 @@ def report(cases, summary):
         "",
         "1. 在 Loc-Bench 独立 78 题中，按 SHA-256(UTF-8 编码的 context-replay-v1/ 加 instance_id) 的字节序排序，固定前 20 题。"
         "不参考题目成绩或金标。按此顺序、每个 ID 后一个换行，名单 SHA-256 为 ee86d3b3c66bc03ed0439dfdc035cf01c6fb11738c5a3010c0b5183619eddaa8。",
-        "2. 每题以自写 harness 的多步只读定位模式配对运行 none、truncate、summarize，合计 60 场。"
+        "2. 每题以自写 harness 的多步只读定位模式配对运行 none、truncate、summarize、diagnostic，合计 80 场。"
         "沿用相同模型、题面、快照和 BM25 工具；8,192 输入 token 硬上限，保留最近 3 轮。计划每场最多 12 个模型请求（包含 finish），"
         "单次输出最多 2,048 token，单页工具证据最多 4 KiB、每场累计最多 96 KiB。需要在多步入口实现这组参数，替换旧定位器的 4 请求和 14 KiB 限制。"
-        "允许自然提前提交，不填充无关文本。超预算且无法压缩的请求在发送前停止。每题轮换三种策略的先后顺序。",
+        "允许自然提前提交，不填充无关文本。超预算且无法压缩的请求在发送前停止。每题轮换四种策略的先后顺序。",
         "3. 预测封存后解封金标，按组报告文件 Acc@5、平均步数、平均 token、结算金额、压缩触发轨迹和轮数、超预算停机数。"
         "同时给出同题配对命中变化及触发范围。若某档没有触发，单列这一事实。",
         "4. 这 20 题在上一批六组共 120 场、471 个已结算请求，实测缓存命中 1,245,308 / 1,950,215 个输入 token，输出 113,251 token。"
         "按每场平均 8 请求、每请求平均输入 6,000 token、沿用历史缓存命中率和输出长度作规划，"
-        "冻结峰价按百万 token 计为缓存命中 ¥0.04、未命中 ¥2、输出 ¥8，非高峰乘以 0.5。60 场预计 ¥1.54（非高峰）至 ¥3.08（高峰）【待确认】。若每场均用满 12 次、输入均为 8,192 token，"
-        "保持相同缓存命中率和输出长度，按峰价约 ¥5.80【待确认】。这些金额随长度、缓存和时段变化。"
-        "沿用全矩阵共享账本，发送前需要预留空间。尚未启动这 60 场，等待单独确认 --limit-cny。",
+        "冻结峰价按百万 token 计为缓存命中 ¥0.04、未命中 ¥2、输出 ¥8，非高峰乘以 0.5。80 场预计 ¥2.05（非高峰）至 ¥4.11（高峰）【待确认】。若每场均用满 12 次、输入均为 8,192 token，"
+        "保持相同缓存命中率和输出长度，按峰价约 ¥7.73【待确认】。这些金额随长度、缓存和时段变化。"
+        "沿用全矩阵共享账本，发送前需要预留空间。尚未启动这 80 场，等待单独确认 --limit-cny。",
         "",
         "[汇总 JSON](summary.json) · [逐轨迹 JSON](per-case.json)",
     ]
@@ -338,7 +407,7 @@ def main():
         tmp = path.with_suffix(".tmp")
         tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2, allow_nan=False)+"\n")
         tmp.replace(path)
-    (args.output / "report.md").write_text(report(cases, summary))
+    (args.output / "report.md").write_text(report(cases, summary)+"\n"+appendix(replayed, arm_dir))
     print(f"Scored {len(cases)} trajectories, {sum(r['rounds'] for r in cases)} rounds.")
 
 

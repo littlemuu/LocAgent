@@ -15,7 +15,7 @@
 
 每次调用前对消息及工具定义计数。默认预算取冻结模型窗口 1,048,576 的 75%，即 786,432 token，默认保留最近 3 个完整工具调用轮。可用 `--context-tokens`、`--keep-turns` 调整。优先使用本机与模型匹配的 Hugging Face tokenizer 和支持工具的聊天模板，可用 `--tokenizer PATH` 提供目录，需要安装 transformers。缺少模板或无法渲染时使用 tiktoken，事件标注 `approx:tiktoken:<encoding>`。离线主机需预先缓存 tiktoken 词表，或配置 `TIKTOKEN_CACHE_DIR`。API 的实际 usage 与调用前计数分别记录。
 
-`--strategy truncate` 保留旧工具输出首尾和诊断行。`summarize` 用本地抽取式摘要提取调用、异常和结果，两种策略都先处理旧工具输出，再缩短早期对话。系统提示、任务和最近轮受保护。如果这些内容本身超过预算，会话保存已有补丁，以 `context_limit` 结束。每次实际缩短都会记录轮次、前后 token 数和消息类型。新策略可在 `context_budget.STRATEGIES` 注册，实现 `tool(content)` 与 `history(messages)`。`none` 用作无压缩对照，也记录 token 数。
+`--strategy truncate` 保留旧工具输出首尾和诊断行。`summarize` 用本地抽取式摘要提取调用、异常和结果，两种策略都先处理旧工具输出，再缩短早期对话。系统提示、任务和最近轮受保护。如果这些内容本身超过预算，会话保存已有补丁，以 `context_limit` 结束。每次实际缩短都会记录轮次、前后 token 数和消息类型。`diagnostic` 在截断旧工具输出时原样保留规则识别的诊断行，默认上限 32 行；最后一个 Traceback 的完整栈和异常头优先，早期对话沿用 truncate。新策略可在 `context_budget.STRATEGIES` 注册，实现 `tool(content)` 与 `history(messages)`。`none` 用作无压缩对照，也记录 token 数。
 
 日志逐条追加、刷盘，写入者持独占锁。每个可继续的已完成步骤保存消息和 Docker 文件系统快照。恢复需要同一 Docker daemon 上的快照；容器内后台进程的内存状态不在快照内。若中断发生在一轮的工具组中，恢复会从上一检查点重新执行这一组，使用已经持久化的模型回复。工具在无网络的任务容器内运行。逐步 JSONL 会保留中断前的尝试。同一轮的计费按账本序列归并。只有 API 中途断连或进程被强杀且回复未落盘时，账本可能保留未确认请求；此时恢复会提示核对，防止二次扣费。正常 Ctrl-C 在在途付费调用记录回复和结算后生效。
 

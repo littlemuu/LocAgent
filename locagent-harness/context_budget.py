@@ -3,6 +3,7 @@ import json
 import re
 
 from context import WINDOW
+from diagnostics import DIAGNOSTIC, strings
 
 
 def packed(value):
@@ -93,7 +94,57 @@ class Summarize:
         return "[Earlier turns summarized]\n" + "\n".join(facts[:3] + facts[3:][-4:])
 
 
-STRATEGIES = {"truncate": Truncate, "summarize": Summarize}
+class Diagnostic(Truncate):
+    """Protect diagnostic lines, even when the surrounding excerpt is clipped."""
+    line_limit = 32
+
+    def tool(self, content):
+        lines = []
+        diagnostics = []
+        exceptions = set()
+        last_stack = []
+        for part in strings(content, scalars=True):
+            in_stack = False
+            for line in part.splitlines():
+                index = len(lines)
+                lines.append(line)
+                match = DIAGNOSTIC.search(line.strip())
+                if match and match.lastgroup == "trace":
+                    last_stack = []
+                    in_stack = True
+                if in_stack:
+                    # Python prints indented frames, source and caret lines, then
+                    # an unindented exception header. Never cross a JSON field.
+                    if match or line[:1].isspace() or not line or line.startswith("[Previous line repeated"):
+                        last_stack.append(index)
+                    elif re.fullmatch(r"[\w.]+(?::.*)?", line):
+                        exceptions.add(index)
+                        last_stack.append(index)
+                        in_stack = False
+                    else:
+                        in_stack = False
+                if match and match.lastgroup == "exception":
+                    exceptions.add(index)
+                    in_stack = False
+                if match or (last_stack and last_stack[-1] == index):
+                    diagnostics.append(index)
+
+        if not diagnostics:
+            return super().tool(content)
+        protected = set(last_stack) | exceptions
+        for i in reversed(diagnostics):
+            if len(protected) >= self.line_limit:
+                break
+            protected.add(i)
+
+        diagnostic_set = set(diagnostics)
+        rest = "\n".join(line for i, line in enumerate(lines) if i not in diagnostic_set)
+        excerpted = super().tool(rest) if len(rest) > 512 else rest
+        preserved = "\n".join(lines[i] for i in sorted(protected))
+        return excerpted + "\n[diagnostics]\n" + preserved
+
+
+STRATEGIES = {"truncate": Truncate, "summarize": Summarize, "diagnostic": Diagnostic}
 
 
 class ContextLimit(ValueError):

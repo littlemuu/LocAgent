@@ -52,3 +52,12 @@ def test_visible_complete_line_inside_clipped_json_and_path_punctuation():
     assert features[0][3] == {"TypeError: bad"}
     assert features[1][3] == set()
     assert features[1][0] == {"src/x.py"}
+
+
+def test_over_budget_column_is_conditioned_on_trigger():
+    stats = Counter()
+    empty = dict(gold_path=(0, 0), patch_filename=(0, 0), error_line=(0, 0))
+    for after, changed in [(95, True), (80, True), (100, False)]:
+        add_round(stats, 100, after, 90, changed, empty)
+    assert stats["over_after"] == 2
+    assert stats["triggered_over_after"] == 1
