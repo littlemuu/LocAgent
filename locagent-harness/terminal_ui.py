@@ -98,7 +98,9 @@ class Terminal:
         step = row.get("step")
         if isinstance(step, int):
             self.step = step
-        if kind == "request":
+        if kind == "isolation":
+            self.line(f"隔离方式 · {row['sandbox']}", "cyan")
+        elif kind == "request":
             self.line(f"[{step}] 请求模型")
         elif kind == "compression":
             self.line(f"[{step}] 压缩 {self.strategy}  {row['before_tokens']} → {row['after_tokens']} token", "yellow")

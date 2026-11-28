@@ -172,6 +172,12 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
             interaction = Terminal(log, config["strategy"], auto=auto_approve,
                                    policy=CommandPolicy(rules) if rules is not None else None,
                                    rows=records(path) if resuming else ())
+        if interaction and config.get("mode") != "locbench":
+            default_backend = "tempdir" if config.get("mode") == "interactive-demo" else "docker"
+            log.append(dict(event="isolation", sandbox=config.get("sandbox", default_backend)))
+        if config.get("mode") == "local-repair":
+            from local_repair import execute_local
+            return execute_local(path, config, log, state, pending, resuming, interaction, key, Transport)
         if config.get("mode") == "interactive-demo":
             from interactive_demo import execute_demo
             return execute_demo(config, log, state, interaction)
@@ -179,7 +185,8 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
             from locbench_continuation import execute_locator
             return execute_locator(path, config, log, state, pending, resuming, key, Transport)
         if not ledger and not config["scripted"]:
-            ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"])
+            ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"],
+                                 bound_by_request_bytes=bool(config.get("sandbox")))
         task = config["task"]
         budget = Budget(Counter(CONFIG["model"], config["tokenizer"]), config["strategy"],
                         config["context_tokens"], config["keep_turns"])
@@ -236,12 +243,46 @@ def configuration(args, sid, task, image, strategy):
                 scripted=args.scripted, limit_cny=args.limit_cny)
 
 
+def interactive_configuration(args):
+    from local_workspace import isolation
+    task = development().get(args.id)
+    source = args.source.resolve() if args.source else None
+    hashes = None
+    if task is None:
+        from eval_context_memory import LOCBENCH, LOC_PUBLIC, ROOT, verified_bytes
+        public = json.loads(verified_bytes(LOCBENCH/"public/tasks.json", LOC_PUBLIC))
+        row = next((r for r in public if r["instance_id"] == args.id), None)
+        if row is None:
+            raise ValueError("Unknown public task")
+        task = {k: row[k] for k in ("instance_id", "repo", "base_commit", "problem_statement")}
+        source = source or (ROOT/row["source_root"]).resolve()
+        hashes = row["files"]
+    elif source is None:
+        cache = RUNS/"phase4/retrieval/sources"/args.id
+        if (cache/"source.json").is_file():
+            receipt = json.loads((cache/"source.json").read_bytes())
+            if receipt["base_commit"] != task["base_commit"] or receipt["repo"] != task["repo"]:
+                raise ValueError("Cached task revision mismatch")
+            source, hashes = cache/"source", receipt["files"]
+    backend = isolation(args.sandbox, source)
+    image = inspect_image("docker", image_name(args.id))["id"] if backend == "docker" else None
+    if args.instruction:
+        task = dict(task, problem_statement=task["problem_statement"] + "\n\nOperator briefing: " + args.instruction)
+    config = configuration(args, args.session_id, task, image, args.strategy)
+    config["sandbox"] = backend
+    if backend != "docker":
+        if not source.is_dir():
+            raise ValueError("Missing local source directory")
+        config.update(mode="local-repair", source=str(source), source_hashes=hashes)
+    return config
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--runs-dir", type=Path, default=RUNS)
     commands = p.add_subparsers(dest="command", required=True)
     start = commands.add_parser("start")
-    start.add_argument("--id", required=True, help="Public dev24 task id")
+    start.add_argument("--id", required=True, help="Public dev24 task id; interactive start also accepts cached Loc-Bench IDs")
     start.add_argument("--session-id", default=uuid4().hex)
     start.add_argument("--steps", type=int, default=40)
     start.add_argument("--strategy", choices=["none", *STRATEGIES], default="truncate")
@@ -250,6 +291,9 @@ def main():
     mode.add_argument("--scripted", action="store_true")
     mode.add_argument("--credentials", type=Path)
     budget_flags(start)
+    start.add_argument("--sandbox", choices=["auto", "docker", "worktree", "tempdir"], default="auto")
+    start.add_argument("--source", type=Path, help="Local task source for interactive repair")
+    start.add_argument("--instruction", help="Operator briefing appended to the original task")
     locate = commands.add_parser("locate", help="Start a checkpointed read-only Loc-Bench 20 session")
     locate.add_argument("--id", required=True)
     locate.add_argument("--session-id", default=uuid4().hex)
@@ -277,13 +321,18 @@ def main():
         return
     config = None
     if args.command == "start":
-        task = development()[args.id]
-        if args.id not in (PRIMARY, BACKUP):
-            require_cloud()
         if not math.isfinite(args.limit_cny) or args.limit_cny <= 0:
             p.error("Expected a finite positive spending limit")
-        config = configuration(args, args.session_id, task, inspect_image("docker", image_name(args.id))["id"],
-                               args.strategy)
+        if args.interactive:
+            config = interactive_configuration(args)
+        else:
+            if args.sandbox != "auto" or args.source or args.instruction:
+                p.error("Sandbox selection and operator briefing require --interactive")
+            task = development()[args.id]
+            if args.id not in (PRIMARY, BACKUP):
+                require_cloud()
+            config = configuration(args, args.session_id, task, inspect_image("docker", image_name(args.id))["id"],
+                                   args.strategy)
     if args.command == "locate":
         if not math.isfinite(args.limit_cny) or args.limit_cny <= 0 or not 0 < args.context_tokens <= 8192:
             p.error("Expected a positive cost ceiling and at most 8192 input tokens")

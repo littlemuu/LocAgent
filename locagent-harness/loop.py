@@ -54,9 +54,9 @@ class Tools:
 
 
 def run(task, transport, tools, budget, log, options=Options(), *, observe_edits=False,
-        observe_progress=False, observe_repeats=False, context_budget=None, continuation=None):
+        observe_progress=False, observe_repeats=False, context_budget=None, continuation=None, system=SYSTEM):
     identifier = task["instance_id"]
-    messages = [{"role": "system", "content": SYSTEM}, {"role": "user", "content": task["problem_statement"]}]
+    messages = [{"role": "system", "content": system}, {"role": "user", "content": task["problem_statement"]}]
     first_edit_seen = False
     ctx = Context(Path(log.name).parent, options)
     functions = dict(tools.functions)

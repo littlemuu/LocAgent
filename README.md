@@ -27,6 +27,22 @@ scripts/demo_interactive.sh --guided  # 自动演示插话、批准编辑、拒�
 - `edit` 在写入前显示统一 diff。需确认的 shell 命令获准后在一次性任务容器副本内执行；若工作区有改动，还会显示实际 diff。批准后接管副本，拒绝或反馈会丢弃它。容器提交和文件树比对可能较慢，容器内存中的后台进程不会随快照复制。带挂载卷的容器无法安全复制时，工具返回错误。
 - Ctrl-C 后用 `e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py resume <session_id>` 继续。带凭证的原会话仍需提供 `--credentials` 文件路径。恢复沿用原来的交互设置、检查点和账本；先前的自动批准不会延续。回执缺失时停下来对账。可用原有 `session.py replay <session_id>` 查看事件。
 
+### 无 Docker 的交互修复
+
+`session.py start --interactive --sandbox auto` 先探测 Docker 守护进程。Docker 不可用时，任务源码根目录含 `.git` 就使用 worktree，否则复制到 tempdir。启动和恢复时均打印选定的隔离方式。也可显式指定 `--sandbox docker|worktree|tempdir`。缓存的 Loc-Bench 题按公开清单逐文件校验；dev24 可使用已有的 phase4 缓存，或用 `--source DIR` 提供该任务的源码。普通非交互入口沿用原有行为。
+
+本地工作区从任务源码创建私有副本。worktree 使用私有 Git 对象库和独立 HEAD，避免向原仓库写引用或引入上游提交历史；需要支持 `git worktree add --relative-paths` 的 Git。shell 在 macOS 的 `sandbox-exec` 或 Linux 的 `bwrap` 中运行，使用独立 HOME、受限文件访问和禁用网络的环境。获准的有副作用命令只在候选副本执行一次。终端显示文件 diff，批准后接管封存的副本，拒绝则丢弃。源码缓存保持只读，`runs/<id>.workspace/` 保存恢复所需的文件检查点，应与 JSONL 和账本一起保留。恢复沿用创建会话时的后端；已有 Docker 检查点仍依赖 Docker。
+
+离线验证可在仓库根目录运行以下命令。脚本模型在临时工作区创建、编辑并读取一个样例文件，无需凭证。
+
+```sh
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py start \
+  --id dask__dask-10796 --interactive --sandbox auto --scripted \
+  --steps 4 --context-tokens 8192 --strategy memory
+```
+
+付费演示另用 [真实交互录制脚本](scripts/demo_interactive_real.sh)。收到预算确认后，以 `--limit-cny 0.5` 启动；最多 12 轮，使用同一个会话账本。脚本用 asciinema 只录终端输出，预定文件为 `locagent-harness/docs/interactive-real-demo.cast`。演示题面会明确要求提议一次可拒绝的临时文件写入。测试依赖是否齐全、模型是否采纳反馈，以实际日志为准。
+
 ## 本地会话查看器
 
 [界面报告与截图](locagent-harness/docs/session-viewer/report.md)记录了 Dask 单轮压缩和 Sphinx 两策略对比的实际案例。
