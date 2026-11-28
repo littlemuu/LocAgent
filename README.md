@@ -11,6 +11,8 @@
 
 ## 本地会话查看器
 
+[界面报告与截图](locagent-harness/docs/session-viewer/report.md)记录了 Dask 单轮压缩和 Sphinx 两策略对比的实际案例。
+
 在仓库根目录运行以下命令，生成可直接打开的单文件 HTML。生成器只使用 Python 标准库（macOS / Linux），无需安装前端依赖、启动服务或提供凭证。浏览器在本地切换轮次，刷新数据时重新生成页面即可。
 
 ```sh
