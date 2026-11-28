@@ -91,6 +91,21 @@ def copy_source(source, destination, hashes=None, *, secrets=(), runs_dir=None):
 
 
 
+def enable_source_writes(tree):
+    """Give the owner write access inside an inactive private copy of the task tree."""
+    if tree.is_symlink() or not tree.is_dir():
+        raise ValueError("Invalid task tree")
+    for root, dirs, files in os.walk(tree):
+        dirs[:] = [d for d in dirs if d != ".git"]
+        for name in files:
+            if name == ".git":
+                continue
+            path = Path(root) / name
+            mode = path.lstat().st_mode
+            if stat.S_ISREG(mode) and not mode & stat.S_IWUSR:
+                path.chmod(stat.S_IMODE(mode) | stat.S_IWUSR)
+
+
 def make_capsule(base, dest, mode):
     dest.mkdir(mode=0o700)
     tree = dest / "tree"
@@ -106,6 +121,7 @@ def make_capsule(base, dest, mode):
             "--no-checkout", str(tree), "HEAD")
         git("reset", "--mixed", "-q", "HEAD", cwd=tree)
     shutil.copytree(base, tree, symlinks=True, dirs_exist_ok=True)
+    enable_source_writes(tree)
 
 
 def compare(left, right):
@@ -228,7 +244,18 @@ class Workspace:
             return dict(exit_code=0, stdout="".join(f"{i}: {line}" for i,line in enumerate(text.splitlines(True),1)))
         if operation != "replace" or not old or text.count(old) != 1:
             raise ValueError("replacement_must_match_exactly_once")
-        f.write_text(text.replace(old, new, 1))
+        try:
+            f.write_text(text.replace(old, new, 1))
+        except OSError as exc:
+            try:
+                mode = f"{stat.S_IMODE(f.stat().st_mode):04o}"
+            except OSError:
+                mode = "unknown"
+            rel = str(f.relative_to(self.root))
+            reason = exc.strerror or type(exc).__name__
+            return dict(exit_code=1, path=rel, mode=mode, errno=exc.errno, error=reason,
+                        stderr=f"edit {rel} (mode {mode}): {reason}")
+
         return dict(exit_code=0, stdout="replaced")
 
     def execute(self, command, **kwargs):

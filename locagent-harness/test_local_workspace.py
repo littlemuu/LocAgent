@@ -134,6 +134,7 @@ def test_readonly_venv_under_native_sandbox(tmp_path, source):
 
     venv = tmp_path / "venv"
     subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    (source / "main.py").chmod(0o400)
     capsule = tmp_path / "capsule"
     local.make_capsule(source, capsule, "tempdir")
     box = local.Workspace(tmp_path, capsule, venv=venv)
@@ -141,6 +142,8 @@ def test_readonly_venv_under_native_sandbox(tmp_path, source):
 from pathlib import Path
 root = Path(os.environ["VIRTUAL_ENV"])
 assert Path(sys.executable) == root / "bin/python"
+product = Path("main.py")
+product.write_bytes(product.read_bytes())
 try:
     (root / "unexpected").touch()
 except PermissionError:
@@ -173,3 +176,65 @@ def test_prepared_venv_configuration_persists_and_preserves_task(tmp_path, monke
     args.test_venv = tmp_path
     with pytest.raises(ValueError, match="virtual environment"):
         session.interactive_configuration(args)
+
+
+@pytest.mark.parametrize("mode", ["worktree", "tempdir"])
+def test_private_source_writable_for_shell_and_reviewed_edit(tmp_path, source, mode):
+    import stat
+    from loop import Tools, run
+    from run import ScriptedTransport
+    from session_store import writer
+
+    product = source / "main.py"
+    test_file = source / "tests/test_main.py"
+    test_file.parent.mkdir()
+    test_file.write_text("expected = 1\n")
+    product.chmod(0o500)
+    test_file.chmod(0o400)
+    outside = tmp_path / "sentinel"
+    outside.touch(mode=0o400)
+    (source / "sentinel-link").symlink_to(outside)
+    capsule = tmp_path / "active"
+    local.make_capsule(source, capsule, mode)
+    box = local.Workspace(tmp_path, capsule)
+    assert stat.S_IMODE((box.root / "main.py").stat().st_mode) == 0o700
+    assert stat.S_IMODE((box.root / "tests/test_main.py").stat().st_mode) == 0o600
+    assert stat.S_IMODE(outside.stat().st_mode) == 0o400
+    with box.stage(box, "printf '# reviewed\\n' >> main.py && test -w tests/test_main.py") as (result, diff, adopt):
+        assert result["exit_code"] == 0 and "+# reviewed" in diff
+        adopt()
+    with writer(tmp_path / "events.jsonl", new=True) as log:
+        terminal = Terminal(log, "memory", read=lambda _: "y")
+        tools = Tools(box)
+        terminal.guard_tools(tools, source=box.source, stage=box.stage)
+        actions = [("edit", dict(path="tests/test_main.py", old="expected = 1", new="expected = 2")),
+                   ("finish", dict(message="done"))]
+        replies = []
+        for name, args in actions:
+            call = dict(id=name, type="function", function=dict(name=name, arguments=json.dumps(args)))
+            replies.append(dict(choices=[dict(finish_reason="tool_calls",
+                                              message=dict(role="assistant", content=None, tool_calls=[call]))]))
+        status = run(dict(instance_id="fixture", problem_statement="edit test"), ScriptedTransport(replies),
+                     tools, 2, log)
+        assert status == "finish_tool"
+    edits = [r["result"] for r in records(tmp_path / "events.jsonl") if r["event"] == "tool" and r["name"] == "edit"]
+    assert edits == [dict(exit_code=0, stdout="replaced")]
+    assert (box.root / "tests/test_main.py").read_text() == "expected = 2\n"
+    assert test_file.read_text() == "expected = 1\n" and stat.S_IMODE(test_file.stat().st_mode) == 0o400
+
+
+def test_edit_write_failure_explains_permissions(tmp_path, source, monkeypatch):
+    import errno
+    capsule = tmp_path / "active"
+    local.make_capsule(source, capsule, "tempdir")
+    box = local.Workspace(tmp_path, capsule)
+    file = box.root / "main.py"
+    file.chmod(0o400)
+
+    def denied(path, *args, **kwargs):
+        assert path == file
+        raise PermissionError(errno.EACCES, "Permission denied")
+    monkeypatch.setattr(Path, "write_text", denied)
+    result = box.file("replace", "main.py", "return 1", "return 2")
+    assert (result["exit_code"], result["path"], result["mode"], result["errno"]) == (1, "main.py", "0400", errno.EACCES)
+    assert result["error"] == "Permission denied" and "main.py (mode 0400)" in result["stderr"]

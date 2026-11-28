@@ -11,7 +11,7 @@ from repair_budget import session_budget
 from locagent_e2e.baseline import CurrentRetriever
 from readonly_agent.core import Snapshot
 from locbench_multistep import FlashCounter
-from local_workspace import Workspace, compare, copy_source, make_capsule
+from local_workspace import Workspace, compare, copy_source, enable_source_writes, make_capsule
 from loop import SYSTEM, Tools, run
 from phase6_ledger import Phase6Ledger
 from retrieval import Locator
@@ -34,7 +34,7 @@ class LocalCheckpoint:
         dest = self.directory / name
         # Publish the journal pointer only after a complete standalone copy exists.
         shutil.copytree(self.box.capsule, dest, symlinks=True)
-        row = dict(event="checkpoint", step=step, messages=messages, local_snapshot=name)
+        row = dict(event="checkpoint", step=step, messages=messages, local_snapshot=name, source_permissions_version=1)
         self.log.append(row)
         previous, self.state = self.state, row
         if previous:
@@ -64,6 +64,8 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
         capsule = scratch/"active"
         if state:
             shutil.copytree(checkpoint_path(directory, state), capsule, symlinks=True)
+            if "source_permissions_version" not in state:
+                enable_source_writes(capsule / "tree")
         else:
             make_capsule(base, capsule, config["sandbox"])
         venv = config.get("test_venv")
