@@ -43,6 +43,10 @@ e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py start \
 
 付费演示另用 [真实交互录制脚本](scripts/demo_interactive_real.sh)。收到预算确认后，以 `--limit-cny 0.5` 启动；最多 12 轮，使用同一个会话账本。脚本用 asciinema 只录终端输出，预定文件为 `locagent-harness/docs/interactive-real-demo.cast`。演示题面会明确要求提议一次可拒绝的临时文件写入。测试依赖是否齐全、模型是否采纳反馈，以实际日志为准。
 
+Dask v2 使用原始题面、任务专用只读 venv 和 20 轮上限。先用 `e2e-preparation-v1/.venv/bin/python -B locagent-harness/dask_preflight.py` 在断网副本内跑目标测试。启动与恢复时，终端显示实际隔离后端和 Python 路径。预算确认后，通过 `scripts/demo_interactive_real.sh --v2 --limit-cny 0.5` 录制，由操作者现场决定是否插话和接管 diff。[准备步骤与离线自检](locagent-harness/docs/interactive-real-demo-v2.md)
+
+新建交互修复默认将单条工具内容限制为 2,048 token，可用 `--tool-result-tokens N` 调整。终端显示超预算后的窗口缩减、工作记忆和截断事件。v2 第 5 轮的离线回放与 v3 启动入口见[回放报告](locagent-harness/docs/interactive-v3-budget.md)。
+
 ## 本地会话查看器
 
 [界面报告与截图](locagent-harness/docs/session-viewer/report.md)记录了 Dask 单轮压缩和 Sphinx 两策略对比的实际案例。

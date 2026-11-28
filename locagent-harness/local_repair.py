@@ -6,11 +6,12 @@ import shutil
 from tempfile import TemporaryDirectory
 from uuid import uuid4
 
-from context_budget import Budget, ContextLimit
+from context_budget import ContextLimit
+from repair_budget import session_budget
 from locagent_e2e.baseline import CurrentRetriever
 from readonly_agent.core import Snapshot
 from locbench_multistep import FlashCounter
-from local_workspace import Workspace, compare, confined_shell, copy_source, make_capsule
+from local_workspace import Workspace, compare, copy_source, make_capsule
 from loop import SYSTEM, Tools, run
 from phase6_ledger import Phase6Ledger
 from retrieval import Locator
@@ -65,10 +66,16 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
             shutil.copytree(checkpoint_path(directory, state), capsule, symlinks=True)
         else:
             make_capsule(base, capsule, config["sandbox"])
-        probe = confined_shell(capsule, "true")
+        venv = config.get("test_venv")
+        box = Workspace(scratch, capsule, venv)
+        probe = box.execute("python -I -c 'import sys; print(sys.executable)'" if venv else "true")
         if probe["exit_code"]:
             raise RuntimeError("OS sandbox preflight failed before the model request")
-        box = Workspace(scratch, capsule)
+        if venv:
+            interpreter = probe["stdout"].strip()
+            if interpreter != str(Path(venv) / "bin/python"):
+                raise RuntimeError("Sandbox resolved a different Python interpreter")
+            log.append(dict(event="isolation", sandbox=config["sandbox"], interpreter=interpreter))
         checkpoint = LocalCheckpoint(log, directory, box, state)
         if resuming:
             log.append(dict(event="resume", checkpoint_step=step))
@@ -80,16 +87,18 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
         locator.engine = CurrentRetriever(snapshot)
         tools = Tools(box, locator)
         interaction.guard_tools(tools, source=box.source, stage=box.stage)
-        budget = Budget(FlashCounter(Path(config["tokenizer"])) if config.get("tokenizer") else FlashCounter(),
-                        config["strategy"], config["context_tokens"], config["keep_turns"])
+        budget = session_budget(FlashCounter(Path(config["tokenizer"])) if config.get("tokenizer") else FlashCounter(),
+                                config)
+        stop_detail = {}
         try:
             status = run(config["task"], wire, tools, config["steps"], log, context_budget=budget,
                          continuation=checkpoint, system=SYSTEM.replace("in /testbed", "in the current working directory"))
         except KeyboardInterrupt:
             log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
             raise SessionInterrupted from None
-        except ContextLimit:
+        except ContextLimit as error:
             status = "context_limit"
-        result = dict(event="result", status=status, patch=safe(compare(base, box.root), log.secrets))
+            stop_detail["detail"] = str(error)
+        result = dict(event="result", status=status, patch=safe(compare(base, box.root), log.secrets), **stop_detail)
         log.append(result)
         return result

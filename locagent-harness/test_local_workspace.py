@@ -76,9 +76,6 @@ def test_local_checkpoint_resume_does_not_require_docker(tmp_path, source, monke
             (capsule/"tree/phase1_probe.txt").write_text("before\n")
         return dict(exit_code=0, stdout="", stderr="")
     monkeypatch.setattr(local, "confined_shell", shell)
-    # The preflight uses the same runner binding.
-    import local_repair
-    monkeypatch.setattr(local_repair, "confined_shell", shell)
     path = tmp_path/"demo.jsonl"
     config = dict(session_id="demo", mode="local-repair", sandbox="tempdir", source=str(source),
                   task=dict(instance_id="fixture", problem_statement="update fixture"),
@@ -129,3 +126,50 @@ def test_native_shell_boundary_and_review(tmp_path, source, mode, accept, monkey
             adopt()
     assert (box.root/"new.txt").exists() == accept
     assert sentinel.read_text() == "fixture" and not (source/"new.txt").exists()
+
+
+def test_readonly_venv_under_native_sandbox(tmp_path, source):
+    import subprocess
+    import sys
+
+    venv = tmp_path / "venv"
+    subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(venv)], check=True)
+    capsule = tmp_path / "capsule"
+    local.make_capsule(source, capsule, "tempdir")
+    box = local.Workspace(tmp_path, capsule, venv=venv)
+    command = """python -c 'import os, sys
+from pathlib import Path
+root = Path(os.environ["VIRTUAL_ENV"])
+assert Path(sys.executable) == root / "bin/python"
+try:
+    (root / "unexpected").touch()
+except PermissionError:
+    pass
+else:
+    sys.exit("venv unexpectedly writable")
+print("venv ready")'"""
+    direct = box.execute(command)
+    assert direct["exit_code"] == 0 and direct["stdout"].strip() == "venv ready", direct
+    with box.stage(box, command) as (staged, diff, _):
+        assert staged == direct and not diff
+
+
+def test_prepared_venv_configuration_persists_and_preserves_task(tmp_path, monkeypatch):
+    import sys
+    import dask_preflight as prepared
+    monkeypatch.setattr(prepared, "SOURCE", tmp_path / "prepared")
+    monkeypatch.setattr(prepared, "VENV", Path(sys.prefix))
+
+    args = SimpleNamespace(id="dask__dask-10796", source=None, sandbox="tempdir", strategy="memory",
+                           steps=20, context_tokens=8192, keep_turns=3, session_id="preview",
+                           scripted=False, limit_cny=.5, tokenizer=None, instruction=None)
+    original = session.interactive_configuration(args)
+    assert "test_venv" not in original
+    prepared.SOURCE.mkdir()
+    config = session.interactive_configuration(args)
+    assert config["test_venv"] == str(Path(sys.prefix).resolve())
+    assert config["source_hashes"] == {**original["source_hashes"], **prepared.EXTRA}
+    assert config["task"] == original["task"]
+    args.test_venv = tmp_path
+    with pytest.raises(ValueError, match="virtual environment"):
+        session.interactive_configuration(args)

@@ -99,11 +99,15 @@ class Terminal:
         if isinstance(step, int):
             self.step = step
         if kind == "isolation":
-            self.line(f"隔离方式 · {row['sandbox']}", "cyan")
+            interpreter = f" · Python {row['interpreter']}" if row.get("interpreter") else ""
+            self.line(f"隔离方式 · {row['sandbox']}{interpreter}", "cyan")
         elif kind == "request":
             self.line(f"[{step}] 请求模型")
         elif kind == "compression":
-            self.line(f"[{step}] 压缩 {self.strategy}  {row['before_tokens']} → {row['after_tokens']} token", "yellow")
+            action = f" · {row['action']}" if row.get("action") else ""
+            self.line(f"[{step}] 压缩 {self.strategy}{action}  {row['before_tokens']} → {row['after_tokens']} token", "yellow")
+        elif kind in ("tool_admission", "budget_window", "budget_stop"):
+            self.line(f"[{step}] {row['action']}  {row['before_tokens']} → {row['after_tokens']} token", "yellow")
         elif kind == "token_count":
             self.line(f"[{step}] 预算检查 {row['input_tokens']} / {row['budget']} token")
         elif kind == "response":

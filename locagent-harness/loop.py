@@ -250,7 +250,10 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                     if fn["name"] == "bash" and isinstance(args.get("command"), str) and test_attempt(args["command"], result):
                         tests.append(normalized_result(result)[1])
                     notes_updated |= fn["name"] == "update_repair_notes" and result.get("notes_updated", False)
-                messages.append({"role": "tool", "tool_call_id": call["id"], "content": content})
+                tool_message = {"role": "tool", "tool_call_id": call["id"], "content": content}
+                if hasattr(context_budget, "admit_tool"):
+                    tool_message = context_budget.admit_tool(tool_message, event)
+                messages.append(tool_message)
                 if observe_edits and not first_edit_seen and fn["name"] in ("bash", "edit"):
                     state = tools.box.source_state()
                     if state:

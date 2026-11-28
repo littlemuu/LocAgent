@@ -1,0 +1,23 @@
+diff --git a/dask/dataframe/tests/test_groupby.py b/dask/dataframe/tests/test_groupby.py
+index 54dcb59..6a1e892 100644
+--- a/dask/dataframe/tests/test_groupby.py
++++ b/dask/dataframe/tests/test_groupby.py
+@@ -1761,7 +1761,7 @@ def test_cumulative(func, key, sel):
+     g, dg = (d.groupby(key)[sel] for d in (df, ddf))
+     assert_eq(getattr(g, func)(), getattr(dg, func)())
+ 
+-    if func == "cumcount":
++    if func == "cumcount" and not DASK_EXPR_ENABLED:
+         with pytest.warns(
+             FutureWarning,
+             match="`axis` keyword argument is deprecated and will removed in a future release",
+@@ -1792,6 +1792,9 @@ def test_cumulative_axis(func):
+     result = getattr(ddf.groupby("a"), func)()
+     assert_eq(expected, result)
+ 
++    if DASK_EXPR_ENABLED:
++        pytest.skip("axis is deprecated and not supported by dask-expr")
++
+     # axis=0
+     with groupby_axis_deprecated():
+         expected = getattr(df.groupby("a"), func)(axis=0)

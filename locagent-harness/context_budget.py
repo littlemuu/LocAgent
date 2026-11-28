@@ -163,6 +163,10 @@ class Budget:
         self.count, self.tokens, self.keep = counter, tokens, keep
         self.strategy = None if strategy == "none" else STRATEGIES[strategy]()
 
+    def history_end(self, messages, keep):
+        turns = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
+        return turns[-keep] if len(turns) >= keep else 0
+
     def preview(self, body, event, after_tools=None):
         """Return the candidate input, including candidates that cannot fit."""
         original = body["messages"]
@@ -170,8 +174,7 @@ class Budget:
         body = dict(body, messages=messages)
         count = self.count(body)
         if self.strategy and count > self.tokens:
-            turns = [i for i, m in enumerate(messages) if m["role"] == "assistant"]
-            end = turns[-self.keep] if len(turns) >= self.keep else 0
+            end = self.history_end(messages, self.keep)
             def replace(start, stop, replacement):
                 nonlocal count
                 old = messages[start:stop]

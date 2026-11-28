@@ -134,7 +134,19 @@ MAC_PROFILE = """(version 1)(deny default)(import "system.sb")
 """
 
 
-def confined_shell(capsule, command, timeout_seconds=120):
+def venv_runtime(venv):
+    root = Path(venv).resolve(strict=True)
+    python = root / "bin/python"
+    if not (root / "pyvenv.cfg").is_file() or not os.access(python, os.X_OK):
+        raise ValueError("Expected a virtual environment with bin/python")
+    binary = python.resolve(strict=True)
+    runtime_lib = binary.parent.parent / "lib"
+    if not runtime_lib.is_dir():
+        raise ValueError("Cannot locate the interpreter runtime library directory")
+    return root, binary, runtime_lib
+
+
+def confined_shell(capsule, command, timeout_seconds=120, *, venv=None):
     """Pass no provider environment to the shell; permit writes only in this capsule."""
     capsule = capsule.resolve()
     home = capsule / "home"
@@ -143,14 +155,36 @@ def confined_shell(capsule, command, timeout_seconds=120):
     env = dict(PATH=SYSTEM_PATH, HOME=str(home), TMPDIR=str(home), LC_ALL="C",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                GIT_CEILING_DIRECTORIES=str(capsule), GIT_TERMINAL_PROMPT="0")
+    runtime = venv_runtime(venv) if venv else None
+    if runtime:
+        root, binary, lib = runtime
+        env.update(PATH=str(root / "bin") + ":" + SYSTEM_PATH, VIRTUAL_ENV=str(root),
+                   PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1",
+                   PYTEST_ADDOPTS="-p no:cacheprovider")
     if sys.platform == "darwin":
-        argv = ["/usr/bin/sandbox-exec", "-D", "CAPSULE="+str(capsule), "-p", MAC_PROFILE, *shell]
+        profile = MAC_PROFILE
+        argv = ["/usr/bin/sandbox-exec", "-D", "CAPSULE="+str(capsule)]
+        if runtime:
+            argv += ["-D", "VENV="+str(root), "-D", "BINARY="+str(binary), "-D", "LIB="+str(lib)]
+            profile += ('(allow file-read* file-map-executable (subpath (param "VENV"))'
+                        '(literal (param "BINARY"))(subpath (param "LIB")))\n')
+        argv += ["-p", profile, *shell]
     elif sys.platform.startswith("linux") and shutil.which("bwrap"):
         argv = ["bwrap", "--unshare-all", "--die-with-parent", "--new-session",
                 "--proc", "/proc", "--dev", "/dev", "--tmpfs", "/tmp"]
         for path in ("/usr", "/bin", "/lib", "/lib64", "/sbin"):
             if Path(path).exists():
                 argv.extend(["--ro-bind", path, path])
+        if runtime:
+            argv.extend(["--ro-bind", str(root), str(root)])
+            # Preserve the path recorded in the venv, including a managed
+            # installation prefix that is itself a symlink on the host.
+            entry = root / "bin/python"
+            while entry.is_relative_to(root) and entry.is_symlink():
+                entry = Path(os.path.abspath(entry.parent / os.readlink(entry)))
+            if not entry.is_relative_to(Path("/usr")):
+                argv.extend(["--ro-bind", str(binary), str(entry),
+                             "--ro-bind", str(lib), str(entry.parent.parent / "lib")])
         argv.extend(["--bind", str(capsule), "/task", "--chdir", "/task/tree", *shell])
         env.update(HOME="/task/home", TMPDIR="/task/home", GIT_CEILING_DIRECTORIES="/task")
     else:
@@ -169,8 +203,9 @@ def confined_shell(capsule, command, timeout_seconds=120):
 
 
 class Workspace:
-    def __init__(self, scratch, capsule):
+    def __init__(self, scratch, capsule, venv=None):
         self.scratch, self.capsule = scratch, capsule
+        self.shell_options = {"venv": venv} if venv else {}
 
     @property
     def root(self):
@@ -197,14 +232,14 @@ class Workspace:
         return dict(exit_code=0, stdout="replaced")
 
     def execute(self, command, **kwargs):
-        return confined_shell(self.capsule, command, **kwargs)
+        return confined_shell(self.capsule, command, **self.shell_options, **kwargs)
 
     @contextmanager
     def stage(self, _box, command, **kwargs):
         with TemporaryDirectory(dir=self.scratch) as tmp:
             candidate = Path(tmp)/"candidate"
             shutil.copytree(self.capsule, candidate, symlinks=True)
-            result = confined_shell(candidate, command, **kwargs)
+            result = confined_shell(candidate, command, **self.shell_options, **kwargs)
             if (candidate/"tree").is_symlink() or not (candidate/"tree").is_dir():
                 raise ValueError("Task root was removed or replaced")
             # Freeze the reviewed copy outside the command's writable directory.

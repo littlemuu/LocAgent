@@ -35,3 +35,22 @@
 第 10、11、12 轮各触发 4 次工具输出压缩，发送前本地计数分别从 9,021 降到 6,775、9,491 降到 7,245、10,017 降到 7,771。三轮都已能装入预算，全场实际发送的请求中没有 `working_memory` 消息。因此这场演示验证了实时压缩事件，不能用来判断工作记忆的效果。
 
 逐笔按会话轮次、发送序号和回执 ID 对齐，得到 **12 次发送、12 个唯一回执、12 笔结算、0 笔待核对、0 次重复计费**。本场没有中断或恢复，也没有额外付费重试。asciinema v2 文件仅含输出事件，时长约 3 分 52 秒，包含末轮决定和最终状态。可用 `asciinema play locagent-harness/docs/interactive-real-demo.cast` 播放。[录制文件](interactive-real-demo.cast) · [演示脚本](../../scripts/demo_interactive_real.sh)
+
+## 补记：无 Docker 退回方案
+
+实现提交 `6975a77` 修改 8 个文件。下表按可核对的职责列出。
+
+| 文件 | 改动 |
+|---|---|
+| `README.md` | 增加后端选择、确认、恢复和本地演示用法 |
+| `locagent-harness/session.py` | 接入 `--sandbox`、本地源码和交互修复入口，保存会话选定的后端 |
+| `locagent-harness/local_workspace.py` | 准备私有副本、限制 shell 的读写和网络，在用户审阅 diff 后接管或丢弃候选副本 |
+| `locagent-harness/local_repair.py` | 将工作区接入原 harness 循环、定位器、回执账本和文件检查点 |
+| `locagent-harness/loop.py` | 本地修复可使用与实际工作目录相符的系统提示 |
+| `locagent-harness/terminal_ui.py` | 显示已选择的隔离方式 |
+| `locagent-harness/test_local_workspace.py` | 选择后端、校验清单、接管与丢弃、原生沙箱边界及恢复回归 |
+| `scripts/demo_interactive_real.sh` | 启动带花费上限的交互修复并录制终端 |
+
+`--sandbox auto` 先探测 Docker 守护进程，可用时用 Docker。探测失败时，只检查任务源码根目录的 `.git`：存在则用 `worktree`，否则用 `tempdir`。强制 `docker` 而守护进程不可用时会报错。强制 `worktree` 会用可信源码副本初始化私有 Git 对象库，再创建分离 HEAD 的工作树，因此原源码本身也可以没有 `.git`。强制 `tempdir` 直接复制源码。两个本地后端都在原生操作系统沙箱中执行 shell；有副作用的命令先经人确认，在候选副本只执行一次。有 diff 时再次确认，接管后使用该副本继续。拒绝会丢弃候选副本。恢复读取会话中保存的后端。
+
+该提交新增 **13 个 pytest 用例**（按参数化展开）：后端选择 2 个、模拟副本接管与丢弃 4 个、源码清单与凭据文件过滤 1 个、检查点恢复 1 个、缓存 Dask 配置 1 个、原生沙箱边界及文件审阅 4 个。前一版有 136 项。本次从 Git 取出 6975a77 的实现与测试复核，**149 passed，1 warning，28.90 秒**。警告来自 pytest 尝试把缓存写到只读的测试公共根目录。[前一版报告](observability-report.md) · [基线 pytest 输出](../runs/fallback-6975a77-pytest.log)

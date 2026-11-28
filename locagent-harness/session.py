@@ -10,7 +10,8 @@ from uuid import uuid4
 
 from bindings import CONFIG, HOME, DockerSandbox, image_name, inspect_image
 from context import WINDOW
-from context_budget import Budget, Counter, STRATEGIES, ContextLimit
+from context_budget import Counter, STRATEGIES, ContextLimit
+from repair_budget import DEFAULT_TOOL_TOKENS, MIN_TOOL_TOKENS, session_budget
 from locagent_e2e.common import encoded
 from loop import Tools, run
 from phase6_ledger import Phase6Ledger
@@ -172,7 +173,7 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
             interaction = Terminal(log, config["strategy"], auto=auto_approve,
                                    policy=CommandPolicy(rules) if rules is not None else None,
                                    rows=records(path) if resuming else ())
-        if interaction and config.get("mode") != "locbench":
+        if interaction and config.get("mode") != "locbench" and not config.get("test_venv"):
             default_backend = "tempdir" if config.get("mode") == "interactive-demo" else "docker"
             log.append(dict(event="isolation", sandbox=config.get("sandbox", default_backend)))
         if config.get("mode") == "local-repair":
@@ -188,8 +189,7 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
             ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"],
                                  bound_by_request_bytes=bool(config.get("sandbox")))
         task = config["task"]
-        budget = Budget(Counter(CONFIG["model"], config["tokenizer"]), config["strategy"],
-                        config["context_tokens"], config["keep_turns"])
+        budget = session_budget(Counter(CONFIG["model"], config["tokenizer"]), config)
         box = DockerSandbox(config["image"], task["base_commit"])
         continuation = Continuation(log, box, config["session_id"], state)
         transport = Transport(log, config, key, ledger, state["step"] if state else 0, pending)
@@ -205,12 +205,15 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
                 tools = Tools(box, Locator(task, box, Path(scratch)))
                 if interaction:
                     interaction.guard_tools(tools)
+                stop_detail = {}
                 try:
                     status = run(task, transport, tools, config["steps"], log,
                                  context_budget=budget, continuation=continuation)
-                except ContextLimit:
+                except ContextLimit as error:
                     status = "context_limit"
-            completed = dict(event="result", status=status, patch=safe(box.patch(), log.secrets))
+                    if "tool_result_tokens" in config:
+                        stop_detail["detail"] = str(error)
+            completed = dict(event="result", status=status, patch=safe(box.patch(), log.secrets), **stop_detail)
             log.append(completed)
             result = completed
             return result
@@ -269,7 +272,24 @@ def interactive_configuration(args):
     if args.instruction:
         task = dict(task, problem_statement=task["problem_statement"] + "\n\nOperator briefing: " + args.instruction)
     config = configuration(args, args.session_id, task, image, args.strategy)
+    cap = getattr(args, "tool_result_tokens", None)
+    if cap is not None and cap < MIN_TOOL_TOKENS:
+        raise ValueError(f"--tool-result-tokens must be at least {MIN_TOOL_TOKENS}")
+    config["tool_result_tokens"] = cap if cap is not None else DEFAULT_TOOL_TOKENS
     config["sandbox"] = backend
+    venv = getattr(args, "test_venv", None)
+    if backend != "docker" and args.id == "dask__dask-10796":
+        from dask_preflight import EXTRA, SOURCE, VENV
+        if args.source is None and SOURCE.is_dir() and VENV.is_dir():
+            venv = venv or VENV
+        if venv:
+            source = args.source.resolve() if args.source else SOURCE
+            hashes = {**hashes, **EXTRA}
+    if venv:
+        from local_workspace import venv_runtime
+        if backend == "docker":
+            raise ValueError("--test-venv requires local isolation")
+        config["test_venv"] = str(venv_runtime(venv)[0])
     if backend != "docker":
         if not source.is_dir():
             raise ValueError("Missing local source directory")
@@ -291,6 +311,8 @@ def main():
     mode.add_argument("--scripted", action="store_true")
     mode.add_argument("--credentials", type=Path)
     budget_flags(start)
+    start.add_argument("--tool-result-tokens", type=int, help="Interactive tool output token limit (default 2048)")
+    start.add_argument("--test-venv", type=Path, help="Read-only local test virtual environment")
     start.add_argument("--sandbox", choices=["auto", "docker", "worktree", "tempdir"], default="auto")
     start.add_argument("--source", type=Path, help="Local task source for interactive repair")
     start.add_argument("--instruction", help="Operator briefing appended to the original task")
@@ -326,7 +348,7 @@ def main():
         if args.interactive:
             config = interactive_configuration(args)
         else:
-            if args.sandbox != "auto" or args.source or args.instruction:
+            if args.sandbox != "auto" or args.source or args.instruction or args.test_venv or args.tool_result_tokens is not None:
                 p.error("Sandbox selection and operator briefing require --interactive")
             task = development()[args.id]
             if args.id not in (PRIMARY, BACKUP):
