@@ -9,6 +9,24 @@
 
 本分支以原 LocAgent 的 `master` 为父提交，保留其源码、许可证和历史，并加入本地 OpenHands 项目的代码、测试、各版本冻结副本与实验脚本。原默认分支不变。历史实验授权已消费；仓库中保留授权记录不代表允许再次运行付费实验。
 
+## 终端交互
+
+在仓库根目录运行本地示例，使用已缓存的 Python 文件、真实检索索引和脚本化模型。修改发生在临时副本中。下面两条命令任选一条。
+
+```sh
+scripts/demo_interactive.sh           # 手动确认
+scripts/demo_interactive.sh --guided  # 自动演示插话、批准编辑、拒绝 rm
+```
+
+在编辑 diff 出现时输入 `i`、回车、输入一句追加指令，再输入 `y`。到 `rm target.py` 时输入 `n`，观察工具怎样把「用户拒绝」送回 Agent。`e` 会取消当前动作，并把修改意见作为工具结果返回。运行中也可先键入 `i` 再回车，界面会在确认处或下一轮组装请求前接收指令。已发送的请求使用原输入。录制可用 `asciinema play locagent-harness/docs/interactive-demo.cast` 播放。[彩色终端实录](locagent-harness/docs/interactive-demo.cast)
+
+`session.py start`（修复）和 `locate`（只读定位）均支持 `--interactive`。终端订阅刷盘后的 JSONL 事件，显示工具参数、结果摘要、压缩策略及前后 token、回执用量和累计结算。检索最多列出五个不同文件，沿用返回顺序，BM25 取该文件首个返回实体在同一索引上的分数。fixture 没有供应商用量回执，相应数字显示【待确认】。
+
+- `--auto-approve` 自动同意本次交互进程的动作。它与 `--interactive` 合用可保留事件流并跳过询问；普通批处理仍按原入口运行。
+- `--command-rules FILE.json` 可覆盖[命令分级列表](locagent-harness/interactive_rules.json)。常用只读形式直接执行，未知命令、未列入的选项、管道、重定向及 shell 展开会要求确认。`pytest` 按任务约定直接运行，测试自身可以执行代码。
+- `edit` 在写入前显示统一 diff。需确认的 shell 命令获准后在一次性任务容器副本内执行；若工作区有改动，还会显示实际 diff。批准后接管副本，拒绝或反馈会丢弃它。容器提交和文件树比对可能较慢，容器内存中的后台进程不会随快照复制。带挂载卷的容器无法安全复制时，工具返回错误。
+- Ctrl-C 后用 `e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py resume <session_id>` 继续。带凭证的原会话仍需提供 `--credentials` 文件路径。恢复沿用原来的交互设置、检查点和账本；先前的自动批准不会延续。回执缺失时停下来对账。可用原有 `session.py replay <session_id>` 查看事件。
+
 ## 本地会话查看器
 
 [界面报告与截图](locagent-harness/docs/session-viewer/report.md)记录了 Dask 单轮压缩和 Sphinx 两策略对比的实际案例。

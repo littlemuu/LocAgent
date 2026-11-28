@@ -53,12 +53,17 @@ def records(path):
             yield row
 
 
+class SessionInterrupted(KeyboardInterrupt):
+    """Interactive interrupt already recorded in the session journal."""
+
+
 class Journal:
     def __init__(self, fd, path, secrets):
         self.fd, self.name, self.secrets = fd, str(path), secrets
 
     def append(self, row):
-        data = (json.dumps(safe(row, self.secrets), ensure_ascii=False) + "\n").encode()
+        row = safe(row, self.secrets)
+        data = (json.dumps(row, ensure_ascii=False) + "\n").encode()
         offset = os.lseek(self.fd, 0, os.SEEK_END)
         try:
             view = memoryview(data)
@@ -72,6 +77,9 @@ class Journal:
             os.ftruncate(self.fd, offset)
             os.fsync(self.fd)
             raise
+
+        if getattr(self, "interaction", None):
+            self.interaction.observe(row)
 
     def write(self, line):
         self.append(json.loads(line))

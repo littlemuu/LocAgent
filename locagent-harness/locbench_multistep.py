@@ -82,8 +82,11 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
             compressed.add(step)
 
     event.capture_changes = continuation is not None
+    interaction = getattr(wire.log, "interaction", None)
     files = []
     for step in range(start, limits.max_requests + 1):
+        if interaction and not (state and step == start):
+            interaction.begin_round(history, step)
         closing = step == limits.max_requests or calls >= limits.max_tool_calls or limits.source_bytes-used < 64
         notice = budget_notice(turn=step, maximum=limits.max_requests, tool_calls_left=limits.max_tool_calls-calls,
                                source_bytes_left=limits.source_bytes-used, closing=closing)
@@ -131,6 +134,8 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
             if name not in names or not call["id"] or call["id"] in call_ids or not isinstance(args, dict):
                 raise ValueError("invalid_paid_tool_call")
             call_ids.add(call["id"])
+            if interaction:
+                event("tool_start", name=name, arguments=args)
             if name == "finish":
                 if len(batch) != 1:
                     raise ValueError("mixed_finish")
@@ -147,6 +152,8 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
                     result = {"error": type(exc).__name__}
             if result is None:
                 result = {"error": "investigation_closed"}
+            if interaction and name == "locagent_retrieve" and "text" in result:
+                interaction.candidates(retriever, args["query"], result)
             result = safe(result, wire.log.secrets)
             data = encoded(result)
             if len(data) > capacity:
@@ -154,7 +161,8 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
                 data = b""
             used += len(data)
             msg = dict(role="tool", tool_call_id=call["id"], content=data.decode())
-            event("tool_result", message=msg, bytes=len(data), cumulative_bytes=used)
+            event("tool_result", message=msg, bytes=len(data), cumulative_bytes=used,
+                  **({"name": name} if interaction else {}))
             history.append(msg)
         else:
             continue

@@ -17,7 +17,7 @@ from phase6_ledger import Phase6Ledger
 from retrieval import Locator
 from run import development, scripted
 from scope import PRIMARY, BACKUP, check_credentials, require_cloud
-from session_store import path_for, records, safe, writer
+from session_store import SessionInterrupted, path_for, records, safe, writer
 
 RUNS = HOME / "runs"
 
@@ -52,13 +52,14 @@ class Transport:
         calls = self.ledger.read()["calls"]
         tag = f"{account}:{self.step}"
         prior = next((c for c in calls if c["context"] == tag and c["status"] != "not_sent"), None)
+        audited = self.config.get("mode") == "locbench" or getattr(self.log, "interaction", None)
         if self.pending and not prior:
             raise RuntimeError("Saved receipt has no matching ledger entry")
         if prior:
             if not self.pending or self.pending["sequence"] != prior["sequence"]:
                 raise RuntimeError("Missing confirmed reply. Reconcile the reserved request before continuing.")
             raw = self.pending["body"]
-            if self.config.get("mode") == "locbench":
+            if audited:
                 if prior["status"] == "received" and prior.get("response_id") != raw.get("id"):
                     raise ValueError("ledger_reply_id_mismatch")
                 self.log.append(dict(event="provider_reuse", step=self.step, sequence=prior["sequence"],
@@ -73,7 +74,7 @@ class Transport:
             prior = self.ledger.reserve(len(data), body["max_tokens"], tag)
             start = monotonic()
             with httpx.Client(trust_env=False, timeout=120) as client:
-                if self.config.get("mode") == "locbench":
+                if audited:
                     self.log.append(dict(event="provider_dispatch", step=self.step, sequence=prior["sequence"]))
                 response = client.post(CONFIG["endpoint"], content=data, headers={
                     "Content-Type": "application/json", "Authorization": "Bearer " + self.key})
@@ -126,6 +127,8 @@ def restore_point(rows):
         kind = row["event"]
         if kind == "session":
             config = row
+        elif kind == "terminal_mode" and config:
+            config = dict(config, interactive=True, command_rules=row["command_rules"])
         elif kind == "provider_reply":
             pending = row
         elif kind == "checkpoint":
@@ -135,7 +138,7 @@ def restore_point(rows):
     return config, state, pending, result
 
 
-def execute(path, config=None, *, credentials=None, ledger=None):
+def execute(path, config=None, *, credentials=None, ledger=None, interactive=False, auto_approve=False, command_rules=None):
     key = None
     if credentials:
         from dotenv import dotenv_values
@@ -144,6 +147,10 @@ def execute(path, config=None, *, credentials=None, ledger=None):
         if not key or any(c.isspace() for c in key):
             raise ValueError("Invalid credential file")
     resuming = config is None
+    if config is not None and interactive:
+        config = dict(config, interactive=True)
+        if command_rules:
+            config["command_rules"] = json.loads(command_rules.read_text())
     with writer(path, new=config is not None, secrets=(key,)) as log:
         if config is None:
             config, state, pending, result = restore_point(records(path))
@@ -156,6 +163,18 @@ def execute(path, config=None, *, credentials=None, ledger=None):
             log.append(dict(event="session", **config))
         if not config["scripted"] and not key:
             raise ValueError("Resume requires --credentials")
+        interaction = None
+        if interactive or config.get("interactive"):
+            from terminal_ui import Terminal, CommandPolicy
+            rules = json.loads(command_rules.read_text()) if command_rules else config.get("command_rules")
+            if resuming and (not config.get("interactive") or command_rules):
+                log.append(dict(event="terminal_mode", command_rules=rules))
+            interaction = Terminal(log, config["strategy"], auto=auto_approve,
+                                   policy=CommandPolicy(rules) if rules is not None else None,
+                                   rows=records(path) if resuming else ())
+        if config.get("mode") == "interactive-demo":
+            from interactive_demo import execute_demo
+            return execute_demo(config, log, state, interaction)
         if config.get("mode") == "locbench":
             from locbench_continuation import execute_locator
             return execute_locator(path, config, log, state, pending, resuming, key, Transport)
@@ -177,6 +196,8 @@ def execute(path, config=None, *, credentials=None, ledger=None):
                 log.append(dict(event="resume", checkpoint_step=state["step"] if state else 0))
             with TemporaryDirectory() as scratch:
                 tools = Tools(box, Locator(task, box, Path(scratch)))
+                if interaction:
+                    interaction.guard_tools(tools)
                 try:
                     status = run(task, transport, tools, config["steps"], log,
                                  context_budget=budget, continuation=continuation)
@@ -186,6 +207,11 @@ def execute(path, config=None, *, credentials=None, ledger=None):
             log.append(completed)
             result = completed
             return result
+        except KeyboardInterrupt:
+            if interaction:
+                log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
+                raise SessionInterrupted from None
+            raise
         finally:
             box.close()
             # A restored container pins its source image until close().
@@ -236,6 +262,12 @@ def main():
     resume = commands.add_parser("resume")
     resume.add_argument("session_id")
     resume.add_argument("--credentials", type=Path)
+    demo = commands.add_parser("demo", help="Local terminal fixture with scripted model and no network")
+    demo.add_argument("--session-id", default=uuid4().hex)
+    for command in (start, locate, resume, demo):
+        command.add_argument("--interactive", action="store_true", help="Show terminal events and review tool actions")
+        command.add_argument("--auto-approve", action="store_true", help="Approve interactive tool prompts automatically")
+        command.add_argument("--command-rules", type=Path, help="Override the interactive shell policy JSON")
     commands.add_parser("replay").add_argument("session_id")
     args = p.parse_args()
     path = path_for(args.runs_dir, args.session_id)
@@ -258,8 +290,16 @@ def main():
         config = dict(mode="locbench", scripted=False, session_id=args.session_id, instance_id=args.id,
                       strategy=args.strategy, context_tokens=args.context_tokens, keep_turns=3,
                       limit_cny=args.limit_cny, demo_sigint=args.demo_sigint)
+    if args.command == "demo":
+        config = dict(mode="interactive-demo", session_id=args.session_id, scripted=True, strategy="truncate")
     print(path, flush=True)
-    print(execute(path, config, credentials=args.credentials)["status"])
+    try:
+        result = execute(path, config, credentials=getattr(args, "credentials", None),
+                         interactive=args.interactive, auto_approve=args.auto_approve,
+                         command_rules=args.command_rules)
+    except SessionInterrupted:
+        raise SystemExit(130) from None
+    print(result["status"])
 
 
 if __name__ == "__main__":

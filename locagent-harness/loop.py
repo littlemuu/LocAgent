@@ -126,7 +126,10 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
         if continuation and continuation.state:
             step = continuation.state["step"]
             messages = continuation.state["messages"]
+        interaction = getattr(log, "interaction", None)
         while step < budget:
+            if interaction:
+                interaction.begin_round(messages, step + 1, replaying=bool(getattr(transport, "pending", None)))
             previously_clipped = len(ctx.clipped)
             ctx.clip_old(messages)
             total_clips += len(ctx.clipped) - previously_clipped
@@ -189,6 +192,8 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                 full = None
                 try:
                     args = json.loads(fn["arguments"])
+                    if interaction:
+                        event("tool_start", name=fn["name"], arguments=args)
                     if fn["name"] == "finish":
                         if len(calls) != 1 or not isinstance(args.get("message"), str):
                             raise ValueError("finish requires one standalone call with a message")
@@ -200,6 +205,8 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                             event("file_access", files=opened["files"], complete=opened["complete"])
                         else:
                             result = functions[fn["name"]](**args)
+                        if interaction and fn["name"] in ("localize", "search_code"):
+                            interaction.candidates(tools.locator.engine, args.get("issue") or args.get("query"), result)
                         full = json.dumps(result, ensure_ascii=False)
                         ref = ctx.record(full) if fn["name"] != "read_archive" else None
                         if isinstance(result, dict):

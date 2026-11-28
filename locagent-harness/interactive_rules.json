@@ -1,0 +1,13 @@
+{
+  "confirm": ["rm", "mv", "cp", "git reset", "git checkout", "git push", "pip install", "curl", "wget"],
+  "read_only": {
+    "ls": ["-[ahlRt1]+", "--all"],
+    "cat": ["-[nbs]+", "--"],
+    "grep": ["-[iFnrREwlH]+", "--"],
+    "rg": ["-[inFsSwl]+", "--files", "--"],
+    "find": ["-name", "-iname", "-type", "-maxdepth", "-mindepth", "-print"],
+    "git status": ["--short", "--porcelain", "-sb", "--"],
+    "git diff": ["--stat", "--cached", "--staged", "--name-only", "--"],
+    "pytest": ["-[qvxsk]+", "--collect-only", "--disable-warnings"]
+  }
+}
