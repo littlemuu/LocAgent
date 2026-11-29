@@ -13,11 +13,12 @@ from context import WINDOW
 from context_budget import Counter, STRATEGIES, ContextLimit
 from repair_budget import DEFAULT_TOOL_TOKENS, MIN_TOOL_TOKENS, session_budget
 from locagent_e2e.common import encoded
-from loop import Tools, run
+from loop import SYSTEM, Tools, run
 from phase6_ledger import Phase6Ledger
 from retrieval import Locator
 from run import development, scripted
 from scope import PRIMARY, BACKUP, check_credentials, require_cloud
+from project_memory_session import finish_review, load_at_start, manage_memory, memory_commands, session_store
 from session_store import SessionInterrupted, path_for, records, safe, writer
 
 RUNS = HOME / "runs"
@@ -139,7 +140,8 @@ def restore_point(rows):
     return config, state, pending, result
 
 
-def execute(path, config=None, *, credentials=None, ledger=None, interactive=False, auto_approve=False, command_rules=None):
+def execute(path, config=None, *, credentials=None, ledger=None, interactive=False, auto_approve=False, command_rules=None,
+            memory_auto_write=False):
     key = None
     if credentials:
         from dotenv import dotenv_values
@@ -152,17 +154,27 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
         config = dict(config, interactive=True)
         if command_rules:
             config["command_rules"] = json.loads(command_rules.read_text())
+    store = None
+    if config is not None and "project_memory" in config:
+        store = session_store(path, config)
+        if config["project_memory"] not in ("auto", "off"):
+            # Store a portable, already validated selection alongside the journal.
+            config = dict(config, project_memory=store.path.name)
     with writer(path, new=config is not None, secrets=(key,)) as log:
+        result = saved_memory = None
         if config is None:
             config, state, pending, result = restore_point(records(path))
             if not config:
                 raise ValueError("Missing session header")
-            if result:
+            if config.get("project_memory") is not None:
+                store = session_store(path, config)
+                saved_memory = next((r for r in records(path) if r["event"] == "project_memory_load"), None)
+            if result and (not config.get("project_memory") or config["project_memory"] == "off"):
                 return result
         else:
             state = pending = None
             log.append(dict(event="session", **config))
-        if not config["scripted"] and not key:
+        if not result and not config["scripted"] and not key:
             raise ValueError("Resume requires --credentials")
         interaction = None
         if interactive or config.get("interactive"):
@@ -173,62 +185,74 @@ def execute(path, config=None, *, credentials=None, ledger=None, interactive=Fal
             interaction = Terminal(log, config["strategy"], auto=auto_approve,
                                    policy=CommandPolicy(rules) if rules is not None else None,
                                    rows=records(path) if resuming else ())
-        if interaction and config.get("mode") != "locbench" and not config.get("test_venv"):
-            default_backend = "tempdir" if config.get("mode") == "interactive-demo" else "docker"
-            log.append(dict(event="isolation", sandbox=config.get("sandbox", default_backend)))
-        if config.get("mode") == "local-repair":
-            from local_repair import execute_local
-            return execute_local(path, config, log, state, pending, resuming, interaction, key, Transport)
-        if config.get("mode") == "interactive-demo":
-            from interactive_demo import execute_demo
-            return execute_demo(config, log, state, interaction)
-        if config.get("mode") == "locbench":
-            from locbench_continuation import execute_locator
-            return execute_locator(path, config, log, state, pending, resuming, key, Transport)
-        if not ledger and not config["scripted"]:
-            ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"],
-                                 bound_by_request_bytes=bool(config.get("sandbox")))
-        task = config["task"]
-        budget = session_budget(Counter(CONFIG["model"], config["tokenizer"]), config)
-        box = DockerSandbox(config["image"], task["base_commit"])
-        continuation = Continuation(log, box, config["session_id"], state)
-        transport = Transport(log, config, key, ledger, state["step"] if state else 0, pending)
-        result = None
-        try:
-            if state:
-                continuation.restore()
+        if not result:
+            section = load_at_start(store, config, log, saved_memory, interaction) if store else ""
+            if interaction and config.get("mode") != "locbench" and not config.get("test_venv"):
+                default_backend = "tempdir" if config.get("mode") == "interactive-demo" else "docker"
+                log.append(dict(event="isolation", sandbox=config.get("sandbox", default_backend)))
+            if config.get("mode") == "local-repair":
+                from local_repair import execute_local
+                result = execute_local(path, config, log, state, pending, resuming, interaction, key, Transport,
+                                       section=section)
+            elif config.get("mode") == "interactive-demo":
+                from interactive_demo import execute_demo
+                result = execute_demo(config, log, state, interaction)
+            elif config.get("mode") == "locbench":
+                from locbench_continuation import execute_locator
+                result = execute_locator(path, config, log, state, pending, resuming, key, Transport, section=section)
             else:
-                box.start()
-            if resuming:
-                log.append(dict(event="resume", checkpoint_step=state["step"] if state else 0))
-            with TemporaryDirectory() as scratch:
-                tools = Tools(box, Locator(task, box, Path(scratch)))
-                if interaction:
-                    interaction.guard_tools(tools)
-                stop_detail = {}
-                try:
-                    status = run(task, transport, tools, config["steps"], log,
-                                 context_budget=budget, continuation=continuation)
-                except ContextLimit as error:
-                    status = "context_limit"
-                    if "tool_result_tokens" in config:
-                        stop_detail["detail"] = str(error)
-            completed = dict(event="result", status=status, patch=safe(box.patch(), log.secrets), **stop_detail)
-            log.append(completed)
-            result = completed
-            return result
-        except KeyboardInterrupt:
+                result = execute_docker(path, config, log, state, pending, resuming, interaction, key, ledger, section)
+        if store:
+            finish_review(path, config, store, log, interaction, auto_approve=auto_approve, auto_write=memory_auto_write)
+        return result
+
+
+def execute_docker(path, config, log, state, pending, resuming, interaction, key, ledger, section):
+    if not ledger and not config["scripted"]:
+        ledger = Phase6Ledger(Path(config.get("ledger_path", path.with_suffix(".ledger.json"))), config["limit_cny"],
+                             bound_by_request_bytes=bool(config.get("sandbox")))
+    task = config["task"]
+    budget = session_budget(Counter(CONFIG["model"], config["tokenizer"]), config)
+    box = DockerSandbox(config["image"], task["base_commit"])
+    continuation = Continuation(log, box, config["session_id"], state)
+    transport = Transport(log, config, key, ledger, state["step"] if state else 0, pending)
+    result = None
+    try:
+        if state:
+            continuation.restore()
+        else:
+            box.start()
+        if resuming:
+            log.append(dict(event="resume", checkpoint_step=state["step"] if state else 0))
+        with TemporaryDirectory() as scratch:
+            tools = Tools(box, Locator(task, box, Path(scratch)))
             if interaction:
-                log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
-                raise SessionInterrupted from None
-            raise
-        finally:
-            box.close()
-            # A restored container pins its source image until close().
-            if state and state != continuation.state:
-                box.cli(["image", "rm", state["image"]])
-            if result is not None and continuation.state:
-                box.cli(["image", "rm", continuation.state["image"]])
+                interaction.guard_tools(tools)
+            stop_detail = {}
+            try:
+                status = run(task, transport, tools, config["steps"], log,
+                             context_budget=budget, continuation=continuation,
+                             system=SYSTEM + ("\n\n" + section if section else ""))
+            except ContextLimit as error:
+                status = "context_limit"
+                if "tool_result_tokens" in config:
+                    stop_detail["detail"] = str(error)
+        completed = dict(event="result", status=status, patch=safe(box.patch(), log.secrets), **stop_detail)
+        log.append(completed)
+        result = completed
+        return result
+    except KeyboardInterrupt:
+        if interaction:
+            log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
+            raise SessionInterrupted from None
+        raise
+    finally:
+        box.close()
+        # A restored container pins its source image until close().
+        if state and state != continuation.state:
+            box.cli(["image", "rm", state["image"]])
+        if result is not None and continuation.state:
+            box.cli(["image", "rm", continuation.state["image"]])
 
 
 def budget_flags(parser):
@@ -246,17 +270,23 @@ def configuration(args, sid, task, image, strategy):
                 scripted=args.scripted, limit_cny=args.limit_cny)
 
 
+def locbench_row(ident):
+    from eval_context_memory import LOCBENCH, LOC_PUBLIC, verified_bytes
+    rows = json.loads(verified_bytes(LOCBENCH / "public/tasks.json", LOC_PUBLIC))
+    row = next((r for r in rows if r["instance_id"] == ident), None)
+    if row is None:
+        raise ValueError("Unknown public task")
+    return row
+
+
 def interactive_configuration(args):
     from local_workspace import isolation
     task = development().get(args.id)
     source = args.source.resolve() if args.source else None
     hashes = None
     if task is None:
-        from eval_context_memory import LOCBENCH, LOC_PUBLIC, ROOT, verified_bytes
-        public = json.loads(verified_bytes(LOCBENCH/"public/tasks.json", LOC_PUBLIC))
-        row = next((r for r in public if r["instance_id"] == args.id), None)
-        if row is None:
-            raise ValueError("Unknown public task")
+        from eval_context_memory import ROOT
+        row = locbench_row(args.id)
         task = {k: row[k] for k in ("instance_id", "repo", "base_commit", "problem_statement")}
         source = source or (ROOT/row["source_root"]).resolve()
         hashes = row["files"]
@@ -334,8 +364,28 @@ def main():
         command.add_argument("--interactive", action="store_true", help="Show terminal events and review tool actions")
         command.add_argument("--auto-approve", action="store_true", help="Approve interactive tool prompts automatically")
         command.add_argument("--command-rules", type=Path, help="Override the interactive shell policy JSON")
+    for command in (start, locate):
+        command.add_argument("--project-memory", default="auto", metavar="auto|off|PATH",
+                             help="Read reviewed facts from the harness project-memory directory")
+        command.add_argument("--project-memory-tokens", type=int, default=1024, metavar="N")
+    for command in (start, locate, resume):
+        command.add_argument("--memory-auto-write", action="store_true",
+                             help="Also approve project-memory writes when using --auto-approve")
+    memory_commands(commands)
     commands.add_parser("replay").add_argument("session_id")
     args = p.parse_args()
+    if args.command == "memory":
+        try:
+            manage_memory(args)
+        except ValueError as error:
+            p.error(str(error))
+        except KeyboardInterrupt:
+            raise SystemExit(130) from None
+        return
+    if getattr(args, "memory_auto_write", False) and not args.auto_approve:
+        p.error("--memory-auto-write requires --auto-approve")
+    if getattr(args, "project_memory_tokens", 1) < 1:
+        p.error("--project-memory-tokens must be positive")
     path = path_for(args.runs_dir, args.session_id)
     if args.command == "replay":
         for row in records(path):
@@ -361,13 +411,17 @@ def main():
         config = dict(mode="locbench", scripted=False, session_id=args.session_id, instance_id=args.id,
                       strategy=args.strategy, context_tokens=args.context_tokens, keep_turns=3,
                       limit_cny=args.limit_cny, demo_sigint=args.demo_sigint)
+        row = locbench_row(args.id)
+        config["task"] = {k: row[k] for k in ("instance_id", "repo", "base_commit")}
+    if args.command in ("start", "locate"):
+        config.update(project_memory=args.project_memory, project_memory_tokens=args.project_memory_tokens)
     if args.command == "demo":
         config = dict(mode="interactive-demo", session_id=args.session_id, scripted=True, strategy="truncate")
     print(path, flush=True)
     try:
         result = execute(path, config, credentials=getattr(args, "credentials", None),
                          interactive=args.interactive, auto_approve=args.auto_approve,
-                         command_rules=args.command_rules)
+                         command_rules=args.command_rules, memory_auto_write=getattr(args, "memory_auto_write", False))
     except SessionInterrupted:
         raise SystemExit(130) from None
     print(result["status"])

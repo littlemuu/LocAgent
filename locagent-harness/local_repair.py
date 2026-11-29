@@ -41,7 +41,7 @@ class LocalCheckpoint:
             shutil.rmtree(checkpoint_path(self.directory, previous))
 
 
-def execute_local(path, config, log, state, pending, resuming, interaction, key, transport_type):
+def execute_local(path, config, log, state, pending, resuming, interaction, key, transport_type, *, section=""):
     directory = path.with_suffix(".workspace")
     directory.mkdir(mode=0o700, exist_ok=True)
     base = directory / "base"
@@ -92,9 +92,12 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
         budget = session_budget(FlashCounter(Path(config["tokenizer"])) if config.get("tokenizer") else FlashCounter(),
                                 config)
         stop_detail = {}
+        system = SYSTEM.replace("in /testbed", "in the current working directory")
+        if section:
+            system += "\n\n" + section
         try:
             status = run(config["task"], wire, tools, config["steps"], log, context_budget=budget,
-                         continuation=checkpoint, system=SYSTEM.replace("in /testbed", "in the current working directory"))
+                         continuation=checkpoint, system=system)
         except KeyboardInterrupt:
             log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
             raise SessionInterrupted from None

@@ -47,6 +47,24 @@ Dask v2 使用原始题面、任务专用只读 venv 和 20 轮上限。先用 `
 
 新建交互修复默认将单条工具内容限制为 2,048 token，可用 `--tool-result-tokens N` 调整。终端显示超预算后的窗口缩减、工作记忆和截断事件。v2 第 5 轮的离线回放与 v3 启动入口见[回放报告](locagent-harness/docs/interactive-v3-budget.md)。
 
+## 跨会话的项目记忆
+
+新建修复会话（`session.py start`）和定位会话（`locate`）默认使用 `--project-memory auto`。例如 Dask 的记忆保存在 `locagent-harness/runs/project-memory/dask__dask.md`。`--runs-dir DIR` 可指定 harness 数据目录。用 `--project-memory off` 关闭读写，也可传数据目录中 `project-memory/` 下的 Markdown 文件名或完整路径来选择固定快照。文件头绑定仓库。设计参考了会话启动时读取项目说明、限制载入量的做法。[Claude Code 项目记忆](https://code.claude.com/docs/en/memory) · [Codex 项目指令](https://developers.openai.com/codex/guides/agents-md)
+
+启动时，harness 把符合时间条件的完整条目放进第一条 system 消息的独立段落。默认上限 1,024 token，可通过 `--project-memory-tokens N` 调整。终端显示是否加载、实际条数、token 数和截断提示。计数优先使用固定版本的本地 Flash tokenizer，缺少 tokenizer 时用 UTF-8 字节数作保守上限。恢复会话沿用日志中的启动快照。批量评测沿用原有入口和提示词。
+
+会话结束后，按规则从已执行工具、隔离探针和审阅记录提取候选，逐条用 `y` 写入、`n` 跳过或 `e` 编辑并再次确认。`--auto-approve` 默认只批准工具；同时显式指定 `--memory-auto-write` 才会自动批准候选。无交互终端时，可事后从已完成的会话导入并确认。每次加载、提议、批准和写入都可从 JSONL 复核。管理命令另建操作日志，保留原会话记录。
+
+```sh
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory show --repo dask/dask
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory edit --repo dask/dask
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory edit --repo dask/dask \
+  --from-session interactive-real-20261128-203007-17930
+e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory clear --repo dask/dask
+```
+
+`env`、`test`、`layout`、`tool`、`pitfall` 使用受限的通用表述。测试命令可以保留调用方式和耗时，题目专属的测试路径、节点名和筛选式用占位符表示。条目保留来源会话和 UTC 写入时间。在 benchmark 会话中，harness 用固定元数据核对仓库、实例、基线和 `created_at`，并从原始已完成日志核实该条观察。仅严格早于当前题的其他题目可供加载。缺少来源日志或未获观察证实的手工编辑会被过滤。项目记忆和会话内的 `--strategy memory` 可分别配置。[Dask v2/v3 候选与原命令核验](locagent-harness/docs/project-memory-extraction.md) · [配对实验方案和费用估算](locagent-harness/docs/project-memory-experiment.md)
+
 ## 本地会话查看器
 
 [界面报告与截图](locagent-harness/docs/session-viewer/report.md)记录了 Dask 单轮压缩和 Sphinx 两策略对比的实际案例。

@@ -32,7 +32,7 @@ class LocatorCheckpoint:
             signal.raise_signal(signal.SIGINT)
 
 
-def execute_locator(path, config, log, state, pending, resuming, key, transport_type):
+def execute_locator(path, config, log, state, pending, resuming, key, transport_type, *, section=""):
     task = next((t for t in selected() if t.ident == config["instance_id"]), None)
     if not task:
         raise ValueError("Task outside frozen Loc-Bench 20")
@@ -61,7 +61,7 @@ def execute_locator(path, config, log, state, pending, resuming, key, transport_
     try:
         row = run_case(task.issue, snapshot, CurrentRetriever(snapshot), wire,
                        Budget(FlashCounter(), config["strategy"], config["context_tokens"], config["keep_turns"]),
-                       continuation=continuation)
+                       continuation=continuation, project_memory=section)
     except KeyboardInterrupt:
         saved = continuation.state or {}
         log.append(dict(event="interrupted", signal="SIGINT", step=saved.get("step"),

@@ -49,19 +49,10 @@ def candidate_scores(engine, query, selected):
             for path, n in selected.items()]
 
 
-class Terminal:
-    def __init__(self, log, strategy, *, auto=False, policy=None, rows=(), console=None, read=None):
-        self.log, self.strategy, self.auto = log, strategy, auto
+class ReviewPrompt:
+    def __init__(self, console=None, read=None):
         self.console = console or Console(highlight=False, markup=False)
         self.read = read or self.read_line
-        self.policy = policy or CommandPolicy.load()
-        self.step = 0
-        self.instructions = {}
-        self.receipts = {}
-        for row in rows:
-            self.remember(row)
-        log.interaction = self
-        self.line("交互模式 · 确认处输入 i 插话，或运行中键入 i 并回车，在下一轮开始前输入指令。")
 
     def line(self, message, style=""):
         self.console.print(Text(visible(message), style=style), soft_wrap=True)
@@ -85,6 +76,28 @@ class Terminal:
         if not line:
             raise KeyboardInterrupt
         return line.rstrip("\r\n")
+
+    def choice(self, prompt, *, auto=False, on_instruction=None):
+        while True:
+            choice = "y" if auto else self.read(prompt).strip().lower()
+            if choice == "i" and on_instruction:
+                on_instruction()
+            elif choice in ("y", "n", "e"):
+                return choice
+
+
+class Terminal(ReviewPrompt):
+    def __init__(self, log, strategy, *, auto=False, policy=None, rows=(), console=None, read=None):
+        self.log, self.strategy, self.auto = log, strategy, auto
+        super().__init__(console, read)
+        self.policy = policy or CommandPolicy.load()
+        self.step = 0
+        self.instructions = {}
+        self.receipts = {}
+        for row in rows:
+            self.remember(row)
+        log.interaction = self
+        self.line("交互模式 · 确认处输入 i 插话，或运行中键入 i 并回车，在下一轮开始前输入指令。")
 
     def remember(self, row):
         if row["event"] == "user_instruction":
@@ -165,13 +178,8 @@ class Terminal:
 
     def confirm(self, name, **preview):
         self.emit("approval", name=name, **preview)
-        while True:
-            choice = "y" if self.auto else self.read("y 执行 / n 拒绝 / e 修改意见 / i 插话").strip().lower()
-            if choice == "i":
-                self.add_instruction(self.step + 1)
-                continue
-            if choice in ("y", "n", "e"):
-                break
+        choice = self.choice("y 执行 / n 拒绝 / e 修改意见 / i 插话", auto=self.auto,
+                             on_instruction=lambda: self.add_instruction(self.step + 1))
         decision = {"y": "自动批准" if self.auto else "批准", "n": "用户拒绝", "e": "用户要求修改"}[choice]
         result = {"error": decision}
         if choice == "e":

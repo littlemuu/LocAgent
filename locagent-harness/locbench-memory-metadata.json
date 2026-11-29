@@ -1,0 +1,470 @@
+[
+  {
+    "repo": "Chainlit/chainlit",
+    "instance_id": "Chainlit__chainlit-1441",
+    "base_commit": "beb44ca74f18b352fa078baf7038c2dc6b729e0c",
+    "created_at": "2024-10-16T15:44:52Z"
+  },
+  {
+    "repo": "CrossGL/crosstl",
+    "instance_id": "CrossGL__crosstl-229",
+    "base_commit": "0ddc76be73115c830de6f7e64c975b78443251db",
+    "created_at": "2024-12-25T12:30:41Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-302",
+    "base_commit": "97f214efddcf66f0734a95c17c08936f6111d113",
+    "created_at": "2024-11-11T12:27:51Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-307",
+    "base_commit": "1239ade2750349d13d4e865d88449b232bbad944",
+    "created_at": "2024-11-11T13:51:52Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-314",
+    "base_commit": "c6b3763ecb6ef862840a30978ee177b907f86505",
+    "created_at": "2024-11-12T08:47:36Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-322",
+    "base_commit": "2c0c439a4417d87aa712964acadb8618ea96ee65",
+    "created_at": "2024-11-13T06:50:48Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-330",
+    "base_commit": "bf2a85f1d45bcff38ff5f9b6269dd1edf7cff0ae",
+    "created_at": "2024-11-13T16:18:58Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-442",
+    "base_commit": "6666d9ec070650df35a8b156643a78c32dcfefb5",
+    "created_at": "2024-11-26T14:15:31Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-472",
+    "base_commit": "cc46c938b66b2d24f601acc9646782dc83326e1f",
+    "created_at": "2024-11-29T16:33:13Z"
+  },
+  {
+    "repo": "DS4SD/docling",
+    "instance_id": "DS4SD__docling-528",
+    "base_commit": "c830b92b2e043ea63d216f65b3f9d88d2a8c33f7",
+    "created_at": "2024-12-06T08:51:47Z"
+  },
+  {
+    "repo": "Innopoints/backend",
+    "instance_id": "Innopoints__backend-124",
+    "base_commit": "c1779409130762a141710875bd1d758c8671b1d8",
+    "created_at": "2020-05-01T21:37:10Z"
+  },
+  {
+    "repo": "Netflix/metaflow",
+    "instance_id": "Netflix__metaflow-2141",
+    "base_commit": "0bc4a9683ba67eedd756a8dc777916020587d5f7",
+    "created_at": "2024-11-13T12:53:33Z"
+  },
+  {
+    "repo": "SYSTRAN/faster-whisper",
+    "instance_id": "SYSTRAN__faster-whisper-1141",
+    "base_commit": "85e61ea11173dce3f10ce05e4b4bc1a2939d9e4e",
+    "created_at": "2024-11-14T18:06:12Z"
+  },
+  {
+    "repo": "SYSTRAN/faster-whisper",
+    "instance_id": "SYSTRAN__faster-whisper-1157",
+    "base_commit": "bcd8ce0fc72d1fa4e42bdf5fd34d5d17bae680c2",
+    "created_at": "2024-11-20T10:30:39Z"
+  },
+  {
+    "repo": "Standard-Labs/real-intent",
+    "instance_id": "Standard-Labs__real-intent-102",
+    "base_commit": "708f4a641280c351e6778b0172e4b8aa15ec9a49",
+    "created_at": "2024-09-22T21:24:07Z"
+  },
+  {
+    "repo": "Standard-Labs/real-intent",
+    "instance_id": "Standard-Labs__real-intent-27",
+    "base_commit": "ed2a2cf98cbce1f571212aadd0cebf07f0bb5bd9",
+    "created_at": "2024-08-08T00:23:15Z"
+  },
+  {
+    "repo": "TagStudioDev/TagStudio",
+    "instance_id": "TagStudioDev__TagStudio-735",
+    "base_commit": "921a8875de22f7c136316edfb5d3038236414b57",
+    "created_at": "2025-01-26T06:20:23Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3035",
+    "base_commit": "b9316f90cdd8dc9e0c5c6d99353f89c4621c8828",
+    "created_at": "2024-11-05T22:32:01Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3073",
+    "base_commit": "043445051d60dc2dcf62d7d5afbc4da27a5a8dbd",
+    "created_at": "2024-11-19T16:11:57Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3076",
+    "base_commit": "348190d46b0c010c7a4693f198f0ddf70c6ceb35",
+    "created_at": "2024-11-20T16:34:34Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3096",
+    "base_commit": "a542b0a6249dfbff65663780514b4418b96bd8d1",
+    "created_at": "2024-11-28T08:07:58Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3122",
+    "base_commit": "679ab5d38e4cf9cd73d4dcf1cda25ba2ef1ad837",
+    "created_at": "2024-12-08T14:13:54Z"
+  },
+  {
+    "repo": "UKPLab/sentence-transformers",
+    "instance_id": "UKPLab__sentence-transformers-3126",
+    "base_commit": "58d68ac7c6153112b4abe925ba7be1a9dad640be",
+    "created_at": "2024-12-10T12:11:41Z"
+  },
+  {
+    "repo": "aiortc/aiortc",
+    "instance_id": "aiortc__aiortc-795",
+    "base_commit": "f4e3049875142a18fe32ad5f2c052b84a3112e30",
+    "created_at": "2022-11-19T19:59:01Z"
+  },
+  {
+    "repo": "avantifellows/quiz-backend",
+    "instance_id": "avantifellows__quiz-backend-84",
+    "base_commit": "f970b54634a9a9ba000aaf76d05338a5d77b0d60",
+    "created_at": "2023-03-28T11:18:15Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-10750",
+    "base_commit": "6d5b994cb58f295c27bd888de0f67c83ed568d3d",
+    "created_at": "2024-01-05T10:28:49Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-10754",
+    "base_commit": "3a91f5ea706d7acc2e836031b430e25d89402091",
+    "created_at": "2024-01-08T08:58:48Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-10796",
+    "base_commit": "3e9ae492934e133547e5eaec5020186fad39898a",
+    "created_at": "2024-01-15T10:17:11Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-10963",
+    "base_commit": "fa2d072c4b494b95a4352b17217fde4a301ed76b",
+    "created_at": "2024-02-27T23:25:59Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11183",
+    "base_commit": "1755a718125ef2ea18e9c079ecf1509b7b6be730",
+    "created_at": "2024-06-17T16:14:29Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11354",
+    "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+    "created_at": "2024-08-29T13:04:57Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11393",
+    "base_commit": "e71d4361a57e7990e4a325021e6382877ac9ab49",
+    "created_at": "2024-09-17T15:56:38Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11434",
+    "base_commit": "091f4e9bd226836faeaf30bdc3b5182ba14d22a6",
+    "created_at": "2024-10-16T14:34:00Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11450",
+    "base_commit": "017adfb1794cd3debef0b7a4b0e8b6a587da8531",
+    "created_at": "2024-10-21T08:35:29Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11479",
+    "base_commit": "b5ed6c5529c347a210cda856f6cf9f1609203e2a",
+    "created_at": "2024-10-31T19:40:06Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11491",
+    "base_commit": "fa8fecf10a94971f2f31df57d504d25bef4dd57e",
+    "created_at": "2024-11-04T22:36:41Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11541",
+    "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+    "created_at": "2024-11-20T09:12:24Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11605",
+    "base_commit": "44c75d08f6b693c53315c7926b5681af33696f5d",
+    "created_at": "2024-12-17T09:27:33Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11608",
+    "base_commit": "24c492095a791696ce6611e9d2294274f4592911",
+    "created_at": "2024-12-17T13:41:54Z"
+  },
+  {
+    "repo": "dask/dask",
+    "instance_id": "dask__dask-11609",
+    "base_commit": "076b1f4d59283709127e5f7fe3b0c045127b7a92",
+    "created_at": "2024-12-17T20:09:35Z"
+  },
+  {
+    "repo": "explodinggradients/ragas",
+    "instance_id": "explodinggradients__ragas-1627",
+    "base_commit": "c3a183167b375bf5e22c8c8959d212e6b58103be",
+    "created_at": "2024-11-05T10:53:51Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4314",
+    "base_commit": "3b7241e3f5024ee47f3bcba3092a9e71e56bfe42",
+    "created_at": "2024-11-06T03:58:00Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4340",
+    "base_commit": "0f7b14b787eb4249b93e2abd5da23cc953b1e091",
+    "created_at": "2024-11-08T22:04:42Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4384",
+    "base_commit": "5fb877b3a3f886f3475cd8ebca1cee52472d0ef7",
+    "created_at": "2024-11-17T04:08:01Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4425",
+    "base_commit": "97f42c4602c7ee63b571c29af555d4eca6203659",
+    "created_at": "2024-11-26T12:02:06Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4452",
+    "base_commit": "f62b5066ab79f3b99241e9c234baeac71fd60f95",
+    "created_at": "2024-11-29T18:19:03Z"
+  },
+  {
+    "repo": "flet-dev/flet",
+    "instance_id": "flet-dev__flet-4554",
+    "base_commit": "be58db6a4120596c45172933432678105785d94a",
+    "created_at": "2024-12-12T20:12:05Z"
+  },
+  {
+    "repo": "fortra/impacket",
+    "instance_id": "fortra__impacket-1636",
+    "base_commit": "33058eb2fde6976ea62e04bc7d6b629d64d44712",
+    "created_at": "2023-10-24T08:20:13Z"
+  },
+  {
+    "repo": "fortra/impacket",
+    "instance_id": "fortra__impacket-1860",
+    "base_commit": "e9a47ffc2b56755908b4a0e73348c650cf5c723f",
+    "created_at": "2024-12-06T20:53:02Z"
+  },
+  {
+    "repo": "freedomofpress/securedrop-client",
+    "instance_id": "freedomofpress__securedrop-client-944",
+    "base_commit": "bd94b7c2d0e6a4da01504b532e91cbb07716b333",
+    "created_at": "2020-03-17T14:15:50Z"
+  },
+  {
+    "repo": "fulcrumgenomics/prymer",
+    "instance_id": "fulcrumgenomics__prymer-99",
+    "base_commit": "f62c4b52b6753ed070cea2269f2fffa36591de69",
+    "created_at": "2024-12-05T17:45:54Z"
+  },
+  {
+    "repo": "gammasim/simtools",
+    "instance_id": "gammasim__simtools-1183",
+    "base_commit": "5dcc802561e21122783af829aede24c0a411b4a2",
+    "created_at": "2024-10-02T12:07:01Z"
+  },
+  {
+    "repo": "huggingface/optimum-benchmark",
+    "instance_id": "huggingface__optimum-benchmark-266",
+    "base_commit": "1992de306378f7d5848d36ddc73f15ba711c8d70",
+    "created_at": "2024-09-20T08:56:37Z"
+  },
+  {
+    "repo": "instructor-ai/instructor",
+    "instance_id": "instructor-ai__instructor-1254",
+    "base_commit": "bc7a7b3265669ca8266722bb92a437a6da64b66c",
+    "created_at": "2024-12-12T19:51:14Z"
+  },
+  {
+    "repo": "langchain-ai/langgraph",
+    "instance_id": "langchain-ai__langgraph-2571",
+    "base_commit": "c6fe26510e814e1cf165bc957b42bf4d5adf789b",
+    "created_at": "2024-11-28T10:06:04Z"
+  },
+  {
+    "repo": "langchain-ai/langgraph",
+    "instance_id": "langchain-ai__langgraph-2724",
+    "base_commit": "ff3bc2f9821d9dffe5d1a8fcf6eb1758f3715da8",
+    "created_at": "2024-12-11T21:36:15Z"
+  },
+  {
+    "repo": "langchain-ai/langgraph",
+    "instance_id": "langchain-ai__langgraph-2735",
+    "base_commit": "083a14c2c5bc90d597dd162219d1006a723abdf0",
+    "created_at": "2024-12-12T15:58:30Z"
+  },
+  {
+    "repo": "locustio/locust",
+    "instance_id": "locustio__locust-2976",
+    "base_commit": "a8510a466dd358a5d2956079cf10f25dc9beb380",
+    "created_at": "2024-11-09T08:07:55Z"
+  },
+  {
+    "repo": "micropython/micropython-lib",
+    "instance_id": "micropython__micropython-lib-947",
+    "base_commit": "e4cf09527bce7569f5db742cf6ae9db68d50c6a9",
+    "created_at": "2024-12-11T23:29:55Z"
+  },
+  {
+    "repo": "nltk/nltk",
+    "instance_id": "nltk__nltk-3335",
+    "base_commit": "9a5622f8a5b228df9499cd03181d9f8491e39f17",
+    "created_at": "2024-10-21T08:38:02Z"
+  },
+  {
+    "repo": "openwisp/openwisp-users",
+    "instance_id": "openwisp__openwisp-users-286",
+    "base_commit": "6c083027ed7bb467351f8f05ac201fa60d9bdc24",
+    "created_at": "2021-10-15T12:38:55Z"
+  },
+  {
+    "repo": "ranaroussi/yfinance",
+    "instance_id": "ranaroussi__yfinance-2139",
+    "base_commit": "d3ec9c63ff25342a838b8f4e6ae9ab2d7b79cfac",
+    "created_at": "2024-11-19T21:37:36Z"
+  },
+  {
+    "repo": "scrapy/scrapy",
+    "instance_id": "scrapy__scrapy-6542",
+    "base_commit": "ab5cb7c7d9e268b501009d991d97ca19b6f7fe96",
+    "created_at": "2024-11-14T03:19:30Z"
+  },
+  {
+    "repo": "sqlfluff/sqlfluff",
+    "instance_id": "sqlfluff__sqlfluff-6312",
+    "base_commit": "00f865f03718da24b45f042311dda15fa5f85327",
+    "created_at": "2024-10-08T00:40:19Z"
+  },
+  {
+    "repo": "sqlfluff/sqlfluff",
+    "instance_id": "sqlfluff__sqlfluff-6391",
+    "base_commit": "693381882a673c0ae7831f13cf909e42cf41bcb9",
+    "created_at": "2024-10-23T21:00:54Z"
+  },
+  {
+    "repo": "sqlfluff/sqlfluff",
+    "instance_id": "sqlfluff__sqlfluff-6444",
+    "base_commit": "e864e174ae53a0d481247cf00af0ecccd3f0f41e",
+    "created_at": "2024-11-10T05:25:28Z"
+  },
+  {
+    "repo": "sqlfluff/sqlfluff",
+    "instance_id": "sqlfluff__sqlfluff-6554",
+    "base_commit": "469c38f24169580b2e16fc4603b8fd09fa1ec4db",
+    "created_at": "2025-01-08T14:20:17Z"
+  },
+  {
+    "repo": "stanfordnlp/dspy",
+    "instance_id": "stanfordnlp__dspy-1741",
+    "base_commit": "9391c2a9b386cbbbe27d18206790a40c27503348",
+    "created_at": "2024-11-02T07:52:01Z"
+  },
+  {
+    "repo": "traceloop/openllmetry",
+    "instance_id": "traceloop__openllmetry-2577",
+    "base_commit": "847be92eb31f6815848e70a1d2cafb77959fe21e",
+    "created_at": "2025-01-27T22:48:34Z"
+  },
+  {
+    "repo": "twisted/klein",
+    "instance_id": "twisted__klein-773",
+    "base_commit": "04db6d26fd6f8dc749868268518957c8238c09d6",
+    "created_at": "2024-09-17T18:41:22Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-17499",
+    "base_commit": "496e6a3b8680e4ccd4f190e30841748aee2cb89c",
+    "created_at": "2024-11-12T13:20:43Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-17544",
+    "base_commit": "a132920476b2d38bdd58c7a232888f425f476977",
+    "created_at": "2024-11-14T23:06:49Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-17728",
+    "base_commit": "426879d80d49d0180b525c4fc2484772f9f6f8cc",
+    "created_at": "2024-11-23T11:08:18Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-17810",
+    "base_commit": "d8c43874ae830a36d2adeac4a44a8ce5697e972c",
+    "created_at": "2024-11-26T14:44:25Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-17872",
+    "base_commit": "21162bd870444550286983a601afbfb142f4c198",
+    "created_at": "2024-11-29T06:38:32Z"
+  },
+  {
+    "repo": "ultralytics/ultralytics",
+    "instance_id": "ultralytics__ultralytics-18212",
+    "base_commit": "626e42ef253b5c20fa83412e7daf9b713484a866",
+    "created_at": "2024-12-13T03:40:07Z"
+  },
+  {
+    "repo": "vitalik/django-ninja",
+    "instance_id": "vitalik__django-ninja-1349",
+    "base_commit": "97ef2914a7fffd058a311394a25af1fe489df722",
+    "created_at": "2024-12-02T10:28:53Z"
+  },
+  {
+    "repo": "vllm-project/vllm",
+    "instance_id": "vllm-project__vllm-5473",
+    "base_commit": "7d19de2e9c9a94658c36b55011b803a7991d0335",
+    "created_at": "2024-06-12T23:09:31Z"
+  }
+]

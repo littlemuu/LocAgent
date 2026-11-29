@@ -57,12 +57,14 @@ def schemas():
     return [dict(type="function", function=entry) for entry in entries]
 
 
-def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None):
+def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None, project_memory=""):
     tools = FileTools(snapshot, retriever)
     offered = schemas()
     history = [dict(role="system", content=SDK_SYSTEM + "\n" + SELF_CHECK_INSTRUCTION +
                          "\nLimit the answer to file localization and concise evidence for the ranking."),
                dict(role="user", content=issue)]
+    if project_memory:
+        history[0]["content"] += "\n\n" + project_memory
     used = calls = memory_rounds = 0
     compressed, call_ids = set(), set()
     state = continuation.state if continuation else None
