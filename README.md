@@ -63,7 +63,7 @@ e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory edit -
 e2e-preparation-v1/.venv/bin/python -B locagent-harness/session.py memory clear --repo dask/dask
 ```
 
-`env`、`test`、`layout`、`tool`、`pitfall` 使用受限的通用表述。测试命令可以保留调用方式和耗时，题目专属的测试路径、节点名和筛选式用占位符表示。条目保留来源会话和 UTC 写入时间。在 benchmark 会话中，harness 用固定元数据核对仓库、实例、基线和 `created_at`，并从原始已完成日志核实该条观察。仅严格早于当前题的其他题目可供加载。缺少来源日志或未获观察证实的手工编辑会被过滤。项目记忆和会话内的 `--strategy memory` 可分别配置。[Dask v2/v3 候选与原命令核验](locagent-harness/docs/project-memory-extraction.md) · [配对实验方案和费用估算](locagent-harness/docs/project-memory-experiment.md)
+`env`、`test`、`layout`、`tool`、`pitfall` 使用受限的通用表述。测试命令可以保留调用方式和耗时，题目专属的测试路径、节点名和筛选式用占位符表示。条目保留来源会话和 UTC 写入时间。在 benchmark 会话中，harness 用固定元数据核对仓库、实例、基线和 `created_at`，并从原始已完成日志核实该条观察。仅严格早于当前题的其他题目可供加载。缺少来源日志或未获观察证实的手工编辑会被过滤。项目记忆和会话内的 `--strategy memory` 可分别配置。[Dask v2/v3 候选与原命令核验](locagent-harness/docs/project-memory-extraction.md) · [配对实验方案和费用估算](locagent-harness/docs/project-memory-experiment.md) · [两道 Dask 题的实跑结果](locagent-harness/docs/project-memory-pair-results.md)
 
 ## 本地会话查看器
 

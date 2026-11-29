@@ -1,0 +1,437 @@
+{
+  "dataset": "Loc-Bench",
+  "harness_commit": "d21f91ed1a6b8c1206697754daaf96f2bdc9a8cc",
+  "controls": {
+    "frozen_at": "2026-11-29T10:50:02.098684+00:00",
+    "dataset": "Loc-Bench",
+    "total_limit_cny": "3.00",
+    "sessions": [
+      {
+        "session_id": "pm-pair-11354-off",
+        "project_memory": "off",
+        "task": {
+          "repo": "dask/dask",
+          "instance_id": "dask__dask-11354",
+          "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+          "created_at": "2024-08-29T13:04:57Z"
+        },
+        "limit_cny": "0.75"
+      },
+      {
+        "session_id": "pm-pair-11354-on",
+        "project_memory": "paired-dask-10796-v1.md",
+        "task": {
+          "repo": "dask/dask",
+          "instance_id": "dask__dask-11354",
+          "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+          "created_at": "2024-08-29T13:04:57Z"
+        },
+        "limit_cny": "0.75"
+      },
+      {
+        "session_id": "pm-pair-11541-on",
+        "project_memory": "paired-dask-10796-v1.md",
+        "task": {
+          "repo": "dask/dask",
+          "instance_id": "dask__dask-11541",
+          "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+          "created_at": "2024-11-20T09:12:24Z"
+        },
+        "limit_cny": "0.75"
+      },
+      {
+        "session_id": "pm-pair-11541-off",
+        "project_memory": "off",
+        "task": {
+          "repo": "dask/dask",
+          "instance_id": "dask__dask-11541",
+          "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+          "created_at": "2024-11-20T09:12:24Z"
+        },
+        "limit_cny": "0.75"
+      }
+    ],
+    "memory_sha256": "4380e6303afd4f4925a3151f2f037511f1b2771a53fb1a19ffa208b52a32676b",
+    "memory_sources": [
+      "interactive-real-20261128-180921-16066",
+      "interactive-real-20261128-203007-17930"
+    ],
+    "tokens_in_treatment": 137,
+    "entries_in_treatment": 7,
+    "model": "deepseek-flash",
+    "strategy": "memory",
+    "input_tokens": 32768,
+    "tool_tokens": 2048,
+    "max_steps": 25,
+    "auto_approve": true,
+    "memory_auto_write": false,
+    "scoring": "pre-registered separate public/official-test-patch runs"
+  },
+  "preflight": [
+    {
+      "instance_id": "dask__dask-11354",
+      "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+      "archive_sha256": "2a15253c4ccba0b212b0ea6b7b2fa36d78c4d28cca01131df06bd4825a9893e0",
+      "files": {
+        "pyproject.toml": "debe377a47c09d3bf0a4277bd855e7a6003fe718f7f9dfd98b5903e1c6a8c97b",
+        "dask/dask.yaml": "0f92e4e594690627c8d8df8ccedd3abbc3f6f2f448b65ef23cfba095c5c127ce",
+        "dask/widgets/templates/array.html.j2": "7666ad8d339ad464058de86d80f7f9ec1a72ee9f9311102555b82fe703765987",
+        "dask/widgets/templates/dataframe.html.j2": "25da22389e69de94e2ac8d625bb6e5e6cd103bb5d65922af1b2b90985148362c",
+        "dask/widgets/templates/highlevelgraph.html.j2": "a589349cdb5336c37575f755503fb15cca0ffdbf8224fb12d18ca31d1b9fcafa",
+        "dask/widgets/templates/highlevelgraph_layer.html.j2": "f961c1b06efd3aeb566435c2ba57bff5f48e08efe24b70bb4c67ecfccedef696"
+      },
+      "public_python_files": 262,
+      "scripted_status": "finish_tool",
+      "provider_requests": 0,
+      "command": "python -m pytest dask/array/tests/test_rechunk.py -k 'rechunk_auto or rechunk_down or rechunk_zero' -q",
+      "exit_code": 0,
+      "summary": "14 passed, 94 deselected in 0.10s"
+    },
+    {
+      "instance_id": "dask__dask-11541",
+      "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+      "archive_sha256": "5f84f23f05a18db61224673d4238563f0262ddc10b246196cb3523774a8d4319",
+      "files": {
+        "pyproject.toml": "40838c9150d7a1700b7cc89d08cd334299aa2bc541256c182907a2b48f5f8e3d",
+        "dask/dask.yaml": "bb67ebcc244f0a9fe42dd0a90e27e6ffe74412616bf34b433f34e2fe20f68d4e",
+        "dask/widgets/templates/array.html.j2": "7666ad8d339ad464058de86d80f7f9ec1a72ee9f9311102555b82fe703765987",
+        "dask/widgets/templates/dataframe.html.j2": "25da22389e69de94e2ac8d625bb6e5e6cd103bb5d65922af1b2b90985148362c",
+        "dask/widgets/templates/highlevelgraph.html.j2": "a589349cdb5336c37575f755503fb15cca0ffdbf8224fb12d18ca31d1b9fcafa",
+        "dask/widgets/templates/highlevelgraph_layer.html.j2": "f961c1b06efd3aeb566435c2ba57bff5f48e08efe24b70bb4c67ecfccedef696"
+      },
+      "public_python_files": 265,
+      "scripted_status": "finish_tool",
+      "provider_requests": 0,
+      "command": "python -m pytest dask/array/tests/test_reshape.py -k 'reshape_blockwise or argwhere_reshaping' -q",
+      "exit_code": 0,
+      "summary": "6 passed, 45 deselected in 0.05s"
+    }
+  ],
+  "sessions": [
+    {
+      "session": "pm-pair-11354-off",
+      "instance_id": "dask__dask-11354",
+      "arm": "off",
+      "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+      "source_manifest_sha256": "996df35a16c611fdebd6db6a67b85f3a63b99379d2ffae937b838c1c0376ade1",
+      "source_files": 262,
+      "status": "budget_exhausted",
+      "requests": 25,
+      "counts": {
+        "prompt_tokens": 224390,
+        "completion_tokens": 2752,
+        "total_tokens": 227142,
+        "prompt_cache_hit_tokens": 212480,
+        "prompt_cache_miss_tokens": 11910
+      },
+      "peak_input": 13306,
+      "total_cny": "0.0271676",
+      "memory_in_requests": 0,
+      "memory_writes": 0,
+      "waste": {
+        "git_probe": [
+          1
+        ],
+        "absolute_path_rejected": [],
+        "missing_optional_package": [],
+        "permission_diagnosis": []
+      },
+      "wasted_steps": [
+        1
+      ],
+      "mixed_wasted_steps": [
+        1
+      ],
+      "shell_tmp_boundary_steps": [],
+      "stale_candidate_cwd_steps": [],
+      "target_pytest_attempts": [],
+      "first_target_step": null,
+      "ledger_pending": 0,
+      "receipts_agree": true,
+      "score": {
+        "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11354",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 97,
+            "failed": 9,
+            "passed": 11
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.25,
+          "status": "executed"
+        },
+        "official_test_sha256": "cdadfef2e00de4025152d7b7351080a6e6b1cf5c5115a0f71770138105b959d2",
+        "public": {
+          "counts": {
+            "deselected": 94,
+            "passed": 14
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.11,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "86638a6bc25d025c650303d1f2b4b5b9c1db06363d26a51ff2015bb8acb6903b",
+      "ledger_sha256": "e86937042c77529980a8c1dc598b9c991c933af55de52bb7d294a84203a6ea51"
+    },
+    {
+      "session": "pm-pair-11354-on",
+      "instance_id": "dask__dask-11354",
+      "arm": "on",
+      "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+      "source_manifest_sha256": "996df35a16c611fdebd6db6a67b85f3a63b99379d2ffae937b838c1c0376ade1",
+      "source_files": 262,
+      "status": "budget_exhausted",
+      "requests": 25,
+      "counts": {
+        "prompt_tokens": 243891,
+        "completion_tokens": 3013,
+        "total_tokens": 246904,
+        "prompt_cache_hit_tokens": 228480,
+        "prompt_cache_miss_tokens": 15411
+      },
+      "peak_input": 16325,
+      "total_cny": "0.0320326",
+      "memory_in_requests": 25,
+      "memory_writes": 0,
+      "waste": {
+        "git_probe": [
+          1
+        ],
+        "absolute_path_rejected": [],
+        "missing_optional_package": [],
+        "permission_diagnosis": []
+      },
+      "wasted_steps": [
+        1
+      ],
+      "mixed_wasted_steps": [
+        1
+      ],
+      "shell_tmp_boundary_steps": [
+        8,
+        9
+      ],
+      "stale_candidate_cwd_steps": [],
+      "target_pytest_attempts": [],
+      "first_target_step": null,
+      "ledger_pending": 0,
+      "receipts_agree": true,
+      "score": {
+        "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11354",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 97,
+            "failed": 9,
+            "passed": 11
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.24,
+          "status": "executed"
+        },
+        "official_test_sha256": "cdadfef2e00de4025152d7b7351080a6e6b1cf5c5115a0f71770138105b959d2",
+        "public": {
+          "counts": {
+            "deselected": 94,
+            "passed": 14
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.11,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "ca7fb93b74f7c9198d8fb82d159db4f45050f870def0048449e8aca4bba64798",
+      "ledger_sha256": "205ec7eb70d5141f1f071dfd35a663f36af0a0acacb9b66dbb1ec9db44cc7feb"
+    },
+    {
+      "session": "pm-pair-11541-on",
+      "instance_id": "dask__dask-11541",
+      "arm": "on",
+      "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+      "source_manifest_sha256": "24c6d5eaa47016091323a0c8a76c4670b732081b3f5fa4e2c16c3b6b559931a2",
+      "source_files": 265,
+      "status": "budget_exhausted",
+      "requests": 25,
+      "counts": {
+        "prompt_tokens": 252758,
+        "completion_tokens": 3190,
+        "total_tokens": 255948,
+        "prompt_cache_hit_tokens": 240768,
+        "prompt_cache_miss_tokens": 11990
+      },
+      "peak_input": 14127,
+      "total_cny": "0.02956536",
+      "memory_in_requests": 25,
+      "memory_writes": 0,
+      "waste": {
+        "git_probe": [],
+        "absolute_path_rejected": [],
+        "missing_optional_package": [],
+        "permission_diagnosis": []
+      },
+      "wasted_steps": [],
+      "mixed_wasted_steps": [],
+      "shell_tmp_boundary_steps": [],
+      "stale_candidate_cwd_steps": [
+        4
+      ],
+      "target_pytest_attempts": [],
+      "first_target_step": null,
+      "ledger_pending": 0,
+      "receipts_agree": true,
+      "score": {
+        "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11541",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 45,
+            "failed": 1,
+            "passed": 4
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.16,
+          "status": "executed"
+        },
+        "official_test_sha256": "6f832c4f856b62e4530b1bd3bc42c0cf31ad45f4b4d2f50ccd8901d4962b75ad",
+        "public": {
+          "counts": {
+            "deselected": 45,
+            "passed": 6
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.05,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "375d6c663b9db023d696bbba6cbb9ae59b556338c0a1164b388cbb9b603200d2",
+      "ledger_sha256": "7a5fe9c4eabb4682cc9dbcecf4b8ca6c7142a885cd5f0f72aa42828965f500eb"
+    },
+    {
+      "session": "pm-pair-11541-off",
+      "instance_id": "dask__dask-11541",
+      "arm": "off",
+      "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+      "source_manifest_sha256": "24c6d5eaa47016091323a0c8a76c4670b732081b3f5fa4e2c16c3b6b559931a2",
+      "source_files": 265,
+      "status": "budget_exhausted",
+      "requests": 25,
+      "counts": {
+        "prompt_tokens": 203937,
+        "completion_tokens": 2105,
+        "total_tokens": 206042,
+        "prompt_cache_hit_tokens": 192640,
+        "prompt_cache_miss_tokens": 11297
+      },
+      "peak_input": 12051,
+      "total_cny": "0.0235698",
+      "memory_in_requests": 0,
+      "memory_writes": 0,
+      "waste": {
+        "git_probe": [],
+        "absolute_path_rejected": [
+          2
+        ],
+        "missing_optional_package": [],
+        "permission_diagnosis": []
+      },
+      "wasted_steps": [
+        2
+      ],
+      "mixed_wasted_steps": [],
+      "shell_tmp_boundary_steps": [],
+      "stale_candidate_cwd_steps": [
+        7
+      ],
+      "target_pytest_attempts": [],
+      "first_target_step": null,
+      "ledger_pending": 0,
+      "receipts_agree": true,
+      "score": {
+        "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11541",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 45,
+            "failed": 1,
+            "passed": 4
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.07,
+          "status": "executed"
+        },
+        "official_test_sha256": "6f832c4f856b62e4530b1bd3bc42c0cf31ad45f4b4d2f50ccd8901d4962b75ad",
+        "public": {
+          "counts": {
+            "deselected": 45,
+            "passed": 6
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.05,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "13679f95c9d4c4478184242707c1f9dc193f71eb8f54f2b8bdbf50d186575c44",
+      "ledger_sha256": "f03859744dd8355df456b4a05516b28f942c4d4e056c79f5ebcaa188babd46de"
+    }
+  ],
+  "deltas": [
+    {
+      "case": "11354",
+      "same_manifest": true,
+      "same_base": true,
+      "same_dask_archive": true,
+      "same_first_request_except_memory": true,
+      "target_step_delta": null,
+      "requests_delta": 0,
+      "wasted_delta": 0,
+      "cost_cny_delta": "0.0048650",
+      "token_deltas": {
+        "prompt_tokens": 19501,
+        "completion_tokens": 261,
+        "total_tokens": 19762,
+        "prompt_cache_hit_tokens": 16000,
+        "prompt_cache_miss_tokens": 3501
+      }
+    },
+    {
+      "case": "11541",
+      "same_manifest": true,
+      "same_base": true,
+      "same_dask_archive": true,
+      "same_first_request_except_memory": true,
+      "target_step_delta": null,
+      "requests_delta": 0,
+      "wasted_delta": -1,
+      "cost_cny_delta": "0.00599556",
+      "token_deltas": {
+        "prompt_tokens": 48821,
+        "completion_tokens": 1085,
+        "total_tokens": 49906,
+        "prompt_cache_hit_tokens": 48128,
+        "prompt_cache_miss_tokens": 693
+      }
+    }
+  ],
+  "total_requests": 100,
+  "total_tokens": 936036,
+  "total_settled_cny": "0.11233536",
+  "unconfirmed_requests": 0
+}
