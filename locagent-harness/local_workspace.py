@@ -162,7 +162,7 @@ def venv_runtime(venv):
     return root, binary, runtime_lib
 
 
-def confined_shell(capsule, command, timeout_seconds=120, *, venv=None):
+def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_array=False):
     """Pass no provider environment to the shell; permit writes only in this capsule."""
     capsule = capsule.resolve()
     home = capsule / "home"
@@ -171,6 +171,8 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None):
     env = dict(PATH=SYSTEM_PATH, HOME=str(home), TMPDIR=str(home), LC_ALL="C",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                GIT_CEILING_DIRECTORIES=str(capsule), GIT_TERMINAL_PROMPT="0")
+    if dask_array:
+        env["DASK_DATAFRAME__QUERY_PLANNING"] = "False"
     runtime = venv_runtime(venv) if venv else None
     if runtime:
         root, binary, lib = runtime
@@ -219,9 +221,11 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None):
 
 
 class Workspace:
-    def __init__(self, scratch, capsule, venv=None):
+    def __init__(self, scratch, capsule, venv=None, *, dask_array=False):
         self.scratch, self.capsule = scratch, capsule
         self.shell_options = {"venv": venv} if venv else {}
+        if dask_array:
+            self.shell_options["dask_array"] = True
 
     @property
     def root(self):

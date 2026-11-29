@@ -45,6 +45,7 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
     directory = path.with_suffix(".workspace")
     directory.mkdir(mode=0o700, exist_ok=True)
     base = directory / "base"
+    archive = config.get("dask_array_archive")
     if not base.exists():
         if state or pending:
             raise ValueError("Original local workspace missing")
@@ -52,6 +53,11 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
             copied = Path(tmp)/"base"
             copy_source(Path(config["source"]), copied, config.get("source_hashes"), secrets=(key,),
                         runs_dir=directory.parent)
+            if archive:
+                from dask_array_inputs import install_resources
+                hashes = install_resources(config["task"], archive, copied)
+                log.append(dict(event="source_resources", archive_sha256=config["dask_array_sha256"],
+                                files=hashes))
             os.replace(copied, base)
     ledger_path = path.with_suffix(".ledger.json")
     if resuming and not config["scripted"] and (state or pending) and not ledger_path.is_file():
@@ -69,7 +75,7 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
         else:
             make_capsule(base, capsule, config["sandbox"])
         venv = config.get("test_venv")
-        box = Workspace(scratch, capsule, venv)
+        box = Workspace(scratch, capsule, venv, dask_array=bool(archive))
         probe = box.execute("python -I -c 'import sys; print(sys.executable)'" if venv else "true")
         if probe["exit_code"]:
             raise RuntimeError("OS sandbox preflight failed before the model request")

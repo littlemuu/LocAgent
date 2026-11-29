@@ -308,6 +308,15 @@ def interactive_configuration(args):
     config["tool_result_tokens"] = cap if cap is not None else DEFAULT_TOOL_TOKENS
     config["sandbox"] = backend
     venv = getattr(args, "test_venv", None)
+    archive = getattr(args, "dask_array_archive", None)
+    if archive:
+        from dask_array_inputs import archive_sha256
+        from dask_preflight import VENV
+        if backend == "docker":
+            raise ValueError("--dask-array-archive requires local isolation")
+        config.update(dask_array_archive=str(archive.resolve(strict=True)),
+                      dask_array_sha256=archive_sha256(task))
+        venv = venv or VENV
     if backend != "docker" and args.id == "dask__dask-10796":
         from dask_preflight import EXTRA, SOURCE, VENV
         if args.source is None and SOURCE.is_dir() and VENV.is_dir():
@@ -343,6 +352,7 @@ def main():
     budget_flags(start)
     start.add_argument("--tool-result-tokens", type=int, help="Interactive tool output token limit (default 2048)")
     start.add_argument("--test-venv", type=Path, help="Read-only local test virtual environment")
+    start.add_argument("--dask-array-archive", type=Path, help="Pinned upstream source archive for the local Dask Array pair")
     start.add_argument("--sandbox", choices=["auto", "docker", "worktree", "tempdir"], default="auto")
     start.add_argument("--source", type=Path, help="Local task source for interactive repair")
     start.add_argument("--instruction", help="Operator briefing appended to the original task")
@@ -398,7 +408,8 @@ def main():
         if args.interactive:
             config = interactive_configuration(args)
         else:
-            if args.sandbox != "auto" or args.source or args.instruction or args.test_venv or args.tool_result_tokens is not None:
+            if (args.sandbox != "auto" or args.source or args.instruction or args.test_venv or
+                    args.dask_array_archive or args.tool_result_tokens is not None):
                 p.error("Sandbox selection and operator briefing require --interactive")
             task = development()[args.id]
             if args.id not in (PRIMARY, BACKUP):
