@@ -1,0 +1,336 @@
+{
+  "entry_commit": "f59d49c7bb4c8b98b412832c22d1bde8f1f1bf1c",
+  "new_requests": 50,
+  "new_total_nanocny": 80482560,
+  "limit_cny_per_treatment": "0.30",
+  "sessions": [
+    {
+      "session": "pm-pair-11541-off",
+      "status": "budget_exhausted",
+      "requests": 25,
+      "product_edits": [],
+      "repeats": 13,
+      "repeat_steps": [
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "pytest_attempts": [],
+      "scratch_steps": [],
+      "reminders": [],
+      "final_files": [],
+      "patch_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "usage": {
+        "prompt_tokens": 203937,
+        "completion_tokens": 2105,
+        "total_tokens": 206042,
+        "prompt_cache_hit_tokens": 192640,
+        "prompt_cache_miss_tokens": 11297
+      },
+      "cny": "0.0235698",
+      "peak_requests": 0,
+      "score": {
+        "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11541",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 45,
+            "failed": 1,
+            "passed": 4
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.07,
+          "status": "executed"
+        },
+        "official_test_sha256": "6f832c4f856b62e4530b1bd3bc42c0cf31ad45f4b4d2f50ccd8901d4962b75ad",
+        "public": {
+          "counts": {
+            "deselected": 45,
+            "passed": 6
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.05,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "13679f95c9d4c4478184242707c1f9dc193f71eb8f54f2b8bdbf50d186575c44",
+      "first_product_edit_step": null,
+      "first_target_pytest_step": null,
+      "model_issued_finish": false
+    },
+    {
+      "session": "guidance-11541-off",
+      "status": "finish_tool",
+      "requests": 25,
+      "product_edits": [
+        [
+          14,
+          "dask/array/reshape.py"
+        ],
+        [
+          16,
+          "dask/array/reshape.py"
+        ]
+      ],
+      "repeats": 2,
+      "repeat_steps": [
+        11,
+        12
+      ],
+      "pytest_attempts": [
+        {
+          "step": 18,
+          "mode": "target_run",
+          "shell_exit_code": 0,
+          "observed_pytest_summary": {
+            "failed": 1,
+            "passed": 50
+          }
+        },
+        {
+          "step": 20,
+          "mode": "target_run",
+          "shell_exit_code": 0
+        },
+        {
+          "step": 21,
+          "mode": "target_run",
+          "shell_exit_code": 0
+        },
+        {
+          "step": 22,
+          "mode": "target_run",
+          "shell_exit_code": 0
+        },
+        {
+          "step": 23,
+          "mode": "target_run",
+          "shell_exit_code": 0
+        }
+      ],
+      "scratch_steps": [],
+      "reminders": [
+        {
+          "event": "repair_stall",
+          "step": 13,
+          "diff_empty": null
+        },
+        {
+          "event": "repair_countdown",
+          "step": 21,
+          "diff_empty": false
+        }
+      ],
+      "final_files": [
+        "dask/array/reshape.py",
+        "dask/array/tests/test_reshape.py"
+      ],
+      "patch_bytes": 2636,
+      "sha256": "de1339fa7fe89271889369d41727b52589ba1ca5437118fab23ed8249defae21",
+      "usage": {
+        "prompt_tokens": 234121,
+        "completion_tokens": 4127,
+        "total_tokens": 238248,
+        "prompt_cache_hit_tokens": 220160,
+        "prompt_cache_miss_tokens": 13961
+      },
+      "cny": "0.0348722",
+      "peak_requests": 0,
+      "score": {
+        "base_commit": "5b115c4360fec6a4aa6e0edf8ad1d89a87c986dd",
+        "candidate_bytes": 2636,
+        "candidate_changed_tests_or_pytest_config": true,
+        "candidate_sha256": "de1339fa7fe89271889369d41727b52589ba1ca5437118fab23ed8249defae21",
+        "instance_id": "dask__dask-11541",
+        "mode": "session",
+        "official": {
+          "status": "test_patch_apply_conflict"
+        },
+        "official_test_sha256": "6f832c4f856b62e4530b1bd3bc42c0cf31ad45f4b4d2f50ccd8901d4962b75ad",
+        "official_without_candidate_test_edits": {
+          "counts": {
+            "deselected": 45,
+            "passed": 5
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.05,
+          "status": "executed"
+        },
+        "public": {
+          "counts": {
+            "deselected": 45,
+            "passed": 8
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.05,
+          "status": "executed"
+        },
+        "public_without_candidate_test_edits": {
+          "exit_code": 1,
+          "counts": {
+            "failed": 1,
+            "passed": 5,
+            "deselected": 45
+          },
+          "pytest_seconds": 0.07
+        }
+      },
+      "journal_sha256": "5955d74739e3c585d090f0b434e08f53cdd33346a196e34f2c0306ba79b71964",
+      "first_product_edit_step": 14,
+      "first_target_pytest_step": 18,
+      "model_issued_finish": true
+    },
+    {
+      "session": "pm-pair-11354-off",
+      "status": "budget_exhausted",
+      "requests": 25,
+      "product_edits": [],
+      "repeats": 12,
+      "repeat_steps": [
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25
+      ],
+      "pytest_attempts": [],
+      "scratch_steps": [],
+      "reminders": [],
+      "final_files": [],
+      "patch_bytes": 0,
+      "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "usage": {
+        "prompt_tokens": 224390,
+        "completion_tokens": 2752,
+        "total_tokens": 227142,
+        "prompt_cache_hit_tokens": 212480,
+        "prompt_cache_miss_tokens": 11910
+      },
+      "cny": "0.0271676",
+      "peak_requests": 0,
+      "score": {
+        "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+        "candidate_bytes": 0,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "instance_id": "dask__dask-11354",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 97,
+            "failed": 9,
+            "passed": 11
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.25,
+          "status": "executed"
+        },
+        "official_test_sha256": "cdadfef2e00de4025152d7b7351080a6e6b1cf5c5115a0f71770138105b959d2",
+        "public": {
+          "counts": {
+            "deselected": 94,
+            "passed": 14
+          },
+          "exit_code": 0,
+          "pytest_seconds": 0.11,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "86638a6bc25d025c650303d1f2b4b5b9c1db06363d26a51ff2015bb8acb6903b",
+      "first_product_edit_step": null,
+      "first_target_pytest_step": null,
+      "model_issued_finish": false
+    },
+    {
+      "session": "guidance-11354-off",
+      "status": "budget_exhausted",
+      "requests": 25,
+      "product_edits": [
+        [
+          22,
+          "dask/array/core.py"
+        ]
+      ],
+      "repeats": 0,
+      "repeat_steps": [],
+      "pytest_attempts": [],
+      "scratch_steps": [],
+      "reminders": [
+        {
+          "event": "repair_countdown",
+          "step": 21,
+          "diff_empty": true
+        }
+      ],
+      "final_files": [
+        "dask/array/core.py"
+      ],
+      "patch_bytes": 4794,
+      "sha256": "cdae7c93a4b00d10c7ce7c50338f57564d82f13d2808c3ae4e46108089cac5c7",
+      "usage": {
+        "prompt_tokens": 326059,
+        "completion_tokens": 4556,
+        "total_tokens": 330615,
+        "prompt_cache_hit_tokens": 304768,
+        "prompt_cache_miss_tokens": 21291
+      },
+      "cny": "0.04561036",
+      "peak_requests": 0,
+      "score": {
+        "base_commit": "31d57d34c1c72c551200355a738bf6cf1b1aed78",
+        "candidate_bytes": 4794,
+        "candidate_changed_tests_or_pytest_config": false,
+        "candidate_sha256": "cdae7c93a4b00d10c7ce7c50338f57564d82f13d2808c3ae4e46108089cac5c7",
+        "instance_id": "dask__dask-11354",
+        "mode": "session",
+        "official": {
+          "counts": {
+            "deselected": 97,
+            "failed": 13,
+            "passed": 7
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.24,
+          "status": "executed"
+        },
+        "official_test_sha256": "cdadfef2e00de4025152d7b7351080a6e6b1cf5c5115a0f71770138105b959d2",
+        "public": {
+          "counts": {
+            "deselected": 94,
+            "failed": 7,
+            "passed": 7
+          },
+          "exit_code": 1,
+          "pytest_seconds": 0.3,
+          "status": "executed"
+        }
+      },
+      "journal_sha256": "de6ad84b2e25dbef45db4ec5a9d1df3d30179ae6642048b63003932db3220f10",
+      "first_product_edit_step": 22,
+      "first_target_pytest_step": null,
+      "model_issued_finish": false
+    }
+  ]
+}
