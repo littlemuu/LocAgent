@@ -1,4 +1,5 @@
 """Interactive local repair uses the ordinary loop, transport and receipt ledger."""
+from hashlib import sha256
 import os
 import re
 from pathlib import Path
@@ -7,6 +8,7 @@ from tempfile import TemporaryDirectory
 from uuid import uuid4
 
 from context_budget import ContextLimit
+from repair_guidance import configured_guidance
 from repair_budget import session_budget
 from locagent_e2e.baseline import CurrentRetriever
 from readonly_agent.core import Snapshot
@@ -29,12 +31,14 @@ class LocalCheckpoint:
     def __init__(self, log, directory, box, state):
         self.log, self.directory, self.box, self.state = log, directory, box, state
 
-    def save(self, step, messages):
+    def save(self, step, messages, *, guidance_state=None):
         name = "step-" + uuid4().hex
         dest = self.directory / name
         # Publish the journal pointer only after a complete standalone copy exists.
         shutil.copytree(self.box.capsule, dest, symlinks=True)
         row = dict(event="checkpoint", step=step, messages=messages, local_snapshot=name, source_permissions_version=1)
+        if guidance_state is not None:
+            row["guidance_state"] = guidance_state
         self.log.append(row)
         previous, self.state = self.state, row
         if previous:
@@ -75,7 +79,8 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
         else:
             make_capsule(base, capsule, config["sandbox"])
         venv = config.get("test_venv")
-        box = Workspace(scratch, capsule, venv, dask_array=bool(archive))
+        guidance = configured_guidance(config, state)
+        box = Workspace(scratch, capsule, venv, dask_array=bool(archive), session_drafts=bool(guidance))
         probe = box.execute("python -I -c 'import sys; print(sys.executable)'" if venv else "true")
         if probe["exit_code"]:
             raise RuntimeError("OS sandbox preflight failed before the model request")
@@ -103,7 +108,8 @@ def execute_local(path, config, log, state, pending, resuming, interaction, key,
             system += "\n\n" + section
         try:
             status = run(config["task"], wire, tools, config["steps"], log, context_budget=budget,
-                         continuation=checkpoint, system=system)
+                         continuation=checkpoint, system=system, guidance=guidance,
+                         workspace_digest=lambda: sha256(compare(base, box.root).encode()).hexdigest())
         except KeyboardInterrupt:
             log.append(dict(event="interrupted", step=interaction.step, signal="SIGINT"))
             raise SessionInterrupted from None

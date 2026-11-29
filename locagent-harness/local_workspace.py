@@ -162,7 +162,7 @@ def venv_runtime(venv):
     return root, binary, runtime_lib
 
 
-def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_array=False):
+def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_array=False, session_drafts=False):
     """Pass no provider environment to the shell; permit writes only in this capsule."""
     capsule = capsule.resolve()
     home = capsule / "home"
@@ -171,6 +171,12 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_arr
     env = dict(PATH=SYSTEM_PATH, HOME=str(home), TMPDIR=str(home), LC_ALL="C",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                GIT_CEILING_DIRECTORIES=str(capsule), GIT_TERMINAL_PROMPT="0")
+    if session_drafts:
+        drafts = capsule / "drafts"
+        if drafts.is_symlink():
+            raise ValueError("Session scratch directory was replaced")
+        drafts.mkdir(mode=0o700, exist_ok=True)
+        env["SCRATCH"] = str(drafts) if sys.platform == "darwin" else "/task/drafts"
     if dask_array:
         env["DASK_DATAFRAME__QUERY_PLANNING"] = "False"
     runtime = venv_runtime(venv) if venv else None
@@ -216,14 +222,20 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_arr
                 os.killpg(process.pid, signal.SIGKILL)
             except ProcessLookupError:
                 pass
-    return dict(exit_code=process.returncode, stdout=stdout.decode(errors="replace"),
-                stderr=stderr.decode(errors="replace"))
+    result = dict(exit_code=process.returncode, stdout=stdout.decode(errors="replace"),
+                  stderr=stderr.decode(errors="replace"))
+    if session_drafts:
+        from repair_guidance import cwd_hint
+        return cwd_hint(result)
+    return result
 
 
 class Workspace:
-    def __init__(self, scratch, capsule, venv=None, *, dask_array=False):
+    def __init__(self, scratch, capsule, venv=None, *, dask_array=False, session_drafts=False):
         self.scratch, self.capsule = scratch, capsule
         self.shell_options = {"venv": venv} if venv else {}
+        if session_drafts:
+            self.shell_options["session_drafts"] = True
         if dask_array:
             self.shell_options["dask_array"] = True
 

@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 from pathlib import Path
 from time import monotonic
@@ -54,7 +55,14 @@ class Tools:
 
 
 def run(task, transport, tools, budget, log, options=Options(), *, observe_edits=False,
-        observe_progress=False, observe_repeats=False, context_budget=None, continuation=None, system=SYSTEM):
+        observe_progress=False, observe_repeats=False, context_budget=None, continuation=None,
+        system=SYSTEM, guidance=None, workspace_digest=None):
+    if guidance:
+        from repair_guidance import SCRATCH_NOTE, countdown, probe_key, STALL
+        system = SCRATCH_NOTE + "\n" + system
+        if workspace_digest is None:
+            from repair_memory import diff_fingerprint
+            workspace_digest = lambda: diff_fingerprint(tools.box)
     identifier = task["instance_id"]
     messages = [{"role": "system", "content": system}, {"role": "user", "content": task["problem_statement"]}]
     first_edit_seen = False
@@ -126,6 +134,26 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
         if continuation and continuation.state:
             step = continuation.state["step"]
             messages = continuation.state["messages"]
+
+        def remind(kind, text, **details):
+            messages.append(dict(role="user", content=text))
+            event(kind, target_step=step + 1, content=text, **details)
+
+        def current_digest():
+            try:
+                return workspace_digest()
+            except Exception as error:
+                event("diff_observation_error", error_type=type(error).__name__)
+                return None
+
+        def remaining_hint():
+            if budget - step == 5:
+                empty = None if guidance.digest is None else guidance.digest == sha256(b"").hexdigest()
+                remind("repair_countdown", countdown(empty), diff_empty=empty)
+
+        if guidance and not step:
+            guidance.digest = current_digest()
+            remaining_hint()
         interaction = getattr(log, "interaction", None)
         while step < budget:
             if interaction:
@@ -163,12 +191,18 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
             if plan:
                 ctx.install(raw, messages, prefix_size, end)
                 event("compacted", count=ctx.compactions)
+                if guidance:
+                    guidance.observe((), guidance.digest)
+                    remaining_hint()
                 continue
             if len(raw["choices"]) == 1 and raw["choices"][0]["finish_reason"] == "length":
                 recover = options.truncation_recovery and not recovery_used and step < budget
                 event("truncation", recovery_scheduled=recover)
                 if recover:
                     recovery_pending = recovery_used = True
+                    if guidance:
+                        guidance.observe((), guidance.digest)
+                        remaining_hint()
                     messages.append({"role": "user", "content": "The response exceeded the output limit. Split the next step into one small operation."})
                     continue
             if terminal_text(raw):
@@ -182,6 +216,7 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
             if not calls:
                 raise ValueError("Missing tool calls")
             messages.append(message)
+            probes = set()
             done = False
             observations, changed_products = [], set()
             edited, changed_paths, tests, notes_updated = False, set(), [], False
@@ -217,6 +252,10 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                     result = {"error": f"{type(error).__name__}: {error}"}
                 content = json.dumps(result, ensure_ascii=False)
                 event("tool", archive_id=ref, name=fn["name"], arguments=fn["arguments"], result=result)
+                if guidance and fn["name"] == "bash" and isinstance(result, dict) and "exit_code" in result:
+                    key = probe_key(args.get("command"))
+                    if key:
+                        probes.add(key)
                 if options.clip_immediately:
                     original = content if full is None else full
                     content = ctx.clip_result(original)
@@ -275,8 +314,16 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                     if feedback:
                         messages.append({"role": "user", "content": feedback})
                         event("guard_feedback", content=feedback)
-            if continuation and not done and step < budget:
-                continuation.save(step, messages)
+            if not done and step < budget:
+                if guidance:
+                    if guidance.observe(probes, current_digest()):
+                        remind("repair_stall", STALL, window=guidance.window, threshold=guidance.threshold)
+                    remaining_hint()
+                if continuation:
+                    if guidance:
+                        continuation.save(step, messages, guidance_state=guidance.snapshot())
+                    else:
+                        continuation.save(step, messages)
             if done:
                 status = "finish_tool"
                 break

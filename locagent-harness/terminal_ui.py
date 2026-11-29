@@ -111,7 +111,9 @@ class Terminal(ReviewPrompt):
         step = row.get("step")
         if isinstance(step, int):
             self.step = step
-        if kind == "isolation":
+        if kind in ("repair_stall", "repair_countdown"):
+            self.line(f"第 {row['target_step']} 轮提示 · {row['content']}", "yellow")
+        elif kind == "isolation":
             interpreter = f" · Python {row['interpreter']}" if row.get("interpreter") else ""
             self.line(f"隔离方式 · {row['sandbox']}{interpreter}", "cyan")
         elif kind == "request":

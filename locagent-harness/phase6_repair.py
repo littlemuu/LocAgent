@@ -10,6 +10,8 @@ from time import monotonic
 
 from bindings import CONFIG, HOME, DockerSandbox, image_name, inspect_image
 from context import Options
+from guided_docker import GuidedDockerSandbox
+from repair_guidance import RepairGuidance
 from locagent_e2e.common import encoded, write_json
 from locagent_e2e.ledger import BudgetStop
 from locagent_e2e.transport import LiveTransport
@@ -106,13 +108,15 @@ class CodingTransport(LiveTransport):
         return super().exchange(payload)
 
 
-def run_episode(task, arm, candidate, image, out, credentials, ledger, *, options=None, observe_repeats=False):
+def run_episode(task, arm, candidate, image, out, credentials, ledger, *, options=None,
+                observe_repeats=False, repair_guidance=False):
     identifier = task["instance_id"]
     episode = out / arm / identifier
     episode.mkdir(parents=True, exist_ok=False)
     first_call = len(ledger.read()["calls"])
     transport = CodingTransport(credentials, ledger, episode / "wire", f"{identifier}:{arm}")
-    box = DockerSandbox(image["id"], task["base_commit"])
+    box_type = GuidedDockerSandbox if repair_guidance else DockerSandbox
+    box = box_type(image["id"], task["base_commit"])
     try:
         box.start()
         with TemporaryDirectory() as scratch, (episode / "session.jsonl").open("x+") as log:
@@ -121,7 +125,8 @@ def run_episode(task, arm, candidate, image, out, credentials, ledger, *, option
             if options is None:
                 options = Options(prelocalize=arm == "R1")
             status = run(task, transport, Tools(box, locator), BUDGET["max_requests"], log,
-                         options, observe_progress=True, observe_repeats=observe_repeats)
+                         options, observe_progress=True, observe_repeats=observe_repeats,
+                         guidance=RepairGuidance() if repair_guidance else None)
             elapsed = monotonic() - started
             log.seek(0)
             for last_event in log:
@@ -158,10 +163,11 @@ def run_episode(task, arm, candidate, image, out, credentials, ledger, *, option
         box.close()
 
 
-def run_batch(tasks, candidates, images, out, credentials, limit, *, smoke=False):
+def run_batch(tasks, candidates, images, out, credentials, limit, *, smoke=False, repair_guidance=False):
     # Creating the root exclusively also prevents concurrent runs sharing a ledger.
     out.mkdir(parents=True, exist_ok=False)
     ledger = Phase6Ledger(out / "ledger.json", limit, smoke=smoke)
+    extra = {"repair_guidance": True} if repair_guidance else {}
     write_json(out / "plan.json", {
         "rules_sha256": RULES_SHA,
         "candidates_sha256": CANDIDATES_SHA,
@@ -169,12 +175,13 @@ def run_batch(tasks, candidates, images, out, credentials, limit, *, smoke=False
         "instances": [t["instance_id"] for t in tasks],
         "arms": ARMS,
         "smoke": smoke,
+        **extra,
     })
     for number, task in enumerate(tasks, 1):
         identifier = task["instance_id"]
         for arm in ARMS:
             opening = candidates[identifier] if arm == "R1" else None
-            status = run_episode(task, arm, opening, images[identifier], out, credentials, ledger)
+            status = run_episode(task, arm, opening, images[identifier], out, credentials, ledger, **extra)
             print(identifier, arm, status, flush=True)
             stopped = ledger.read()["stopped"]
             if status == "ledger_stop" or stopped:
@@ -194,6 +201,7 @@ def main():
     mode.add_argument("--run", action="store_true", help="Run the authorized paid experiment on x86 Linux")
     parser.add_argument("--credentials", type=Path, help="Path to a regular 0600 dotenv file")
     parser.add_argument("--limit-cny", type=Decimal)
+    parser.add_argument("--repair-guidance", action="store_true", help="Opt in to repair reminders and session scratch")
     parser.add_argument("--output", type=Path, help="A new directory for the shared ledger and both arms")
     args = parser.parse_args()
     tasks, candidates, history = frozen_inputs()
@@ -212,7 +220,8 @@ def main():
     if args.check_images or args.check_smoke_images:
         print(f"Verified {len(images)} cached official amd64 images.")
         return
-    run_batch(tasks, candidates, images, args.output, args.credentials, args.limit_cny, smoke=args.smoke)
+    run_batch(tasks, candidates, images, args.output, args.credentials, args.limit_cny,
+              smoke=args.smoke, repair_guidance=args.repair_guidance)
 
 
 if __name__ == "__main__":

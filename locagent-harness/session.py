@@ -11,6 +11,8 @@ from uuid import uuid4
 from bindings import CONFIG, HOME, DockerSandbox, image_name, inspect_image
 from context import WINDOW
 from context_budget import Counter, STRATEGIES, ContextLimit
+from guided_docker import GuidedDockerSandbox
+from repair_guidance import configured_guidance
 from repair_budget import DEFAULT_TOOL_TOKENS, MIN_TOOL_TOKENS, session_budget
 from locagent_e2e.common import encoded
 from loop import SYSTEM, Tools, run
@@ -98,13 +100,15 @@ class Continuation:
     def __init__(self, journal, box, sid, state):
         self.log, self.box, self.sid, self.state = journal, box, sid, state
 
-    def save(self, step, messages):
+    def save(self, step, messages, *, guidance_state=None):
         # A distinct tag keeps the last committed checkpoint usable during a snapshot.
         tag = f"locagent-session-{self.sid.lower()}-{self.box.name[-14:]}:{step}"
         self.box.cli(["commit", self.box.name, tag], timeout=600).check_returncode()
         previous = self.state
         checkpoint = dict(event="checkpoint", step=step, messages=messages, image=tag,
                           base=self.box.base)
+        if guidance_state is not None:
+            checkpoint["guidance_state"] = guidance_state
         self.log.append(checkpoint)
         self.state = checkpoint
         if previous:
@@ -213,7 +217,9 @@ def execute_docker(path, config, log, state, pending, resuming, interaction, key
                              bound_by_request_bytes=bool(config.get("sandbox")))
     task = config["task"]
     budget = session_budget(Counter(CONFIG["model"], config["tokenizer"]), config)
-    box = DockerSandbox(config["image"], task["base_commit"])
+    guidance = configured_guidance(config, state)
+    sandbox_type = GuidedDockerSandbox if guidance else DockerSandbox
+    box = sandbox_type(config["image"], task["base_commit"])
     continuation = Continuation(log, box, config["session_id"], state)
     transport = Transport(log, config, key, ledger, state["step"] if state else 0, pending)
     result = None
@@ -232,7 +238,7 @@ def execute_docker(path, config, log, state, pending, resuming, interaction, key
             try:
                 status = run(task, transport, tools, config["steps"], log,
                              context_budget=budget, continuation=continuation,
-                             system=SYSTEM + ("\n\n" + section if section else ""))
+                             system=SYSTEM + ("\n\n" + section if section else ""), guidance=guidance)
             except ContextLimit as error:
                 status = "context_limit"
                 if "tool_result_tokens" in config:
@@ -352,6 +358,10 @@ def main():
     budget_flags(start)
     start.add_argument("--tool-result-tokens", type=int, help="Interactive tool output token limit (default 2048)")
     start.add_argument("--test-venv", type=Path, help="Read-only local test virtual environment")
+    start.add_argument("--repair-guidance", action=argparse.BooleanOptionalAction, default=None,
+                       help="Enable probe reminders, countdown and session scratch (default for interactive repair)")
+    start.add_argument("--probe-window", type=int, default=6)
+    start.add_argument("--probe-threshold", type=int, default=3)
     start.add_argument("--dask-array-archive", type=Path, help="Pinned upstream source archive for the local Dask Array pair")
     start.add_argument("--sandbox", choices=["auto", "docker", "worktree", "tempdir"], default="auto")
     start.add_argument("--source", type=Path, help="Local task source for interactive repair")
@@ -416,6 +426,10 @@ def main():
                 require_cloud()
             config = configuration(args, args.session_id, task, inspect_image("docker", image_name(args.id))["id"],
                                    args.strategy)
+        if not 2 <= args.probe_threshold <= args.probe_window:
+            p.error("Require 2 <= --probe-threshold <= --probe-window")
+        config.update(repair_guidance=args.interactive if args.repair_guidance is None else args.repair_guidance,
+                      probe_window=args.probe_window, probe_threshold=args.probe_threshold)
     if args.command == "locate":
         if not math.isfinite(args.limit_cny) or args.limit_cny <= 0 or not 0 < args.context_tokens <= 8192:
             p.error("Expected a positive cost ceiling and at most 8192 input tokens")
