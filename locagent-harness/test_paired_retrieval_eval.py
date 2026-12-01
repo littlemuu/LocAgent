@@ -188,3 +188,55 @@ def test_real_smoke_gate_uses_pinned_ids_and_one_shared_yuan(monkeypatch):
     monkeypatch.setattr(sys, "argv", [*args, "1"])
     runner.main()
     assert len(seen) == 1 and seen[0].limit_cny == 1
+
+
+def test_blind_pair_smoke_gate(monkeypatch):
+    import eval_retriever_router as runner
+    seen = []
+    monkeypatch.setattr(runner, "evaluate", seen.append)
+    args = ["entry", "--output", "unused", "--execution", "live", "--credentials", "unused",
+            "--retriever-router", "blind_first_turn", "--small-model-endpoint", "http://127.0.0.1:18060/v1"]
+    for suffix in (["--smoke", "--limit-cny", "6"], ["--limit-cny", "1"]):
+        monkeypatch.setattr(sys, "argv", args + suffix)
+        with pytest.raises(SystemExit):
+            runner.main()
+    monkeypatch.setattr(sys, "argv", args + ["--smoke", "--limit-cny", "1"])
+    runner.main()
+    assert len(seen) == 1 and seen[0].smoke and seen[0].limit_cny == 1
+
+
+def test_blind_pair_offline_scores_frozen_three(tmp_path, monkeypatch):
+    import eval_retriever_router as runner
+    from paired_eval.stubs import scripted_small
+
+    root = Path(os.environ.get("PAIRED_EVAL_ASSET_ROOT", subset.ROOT))
+    if not (root / runner.DATASET / "public/tasks.json").is_file():
+        pytest.skip("Set PAIRED_EVAL_ASSET_ROOT to the frozen Loc-Bench assets")
+    requests = []
+    def backend(index):
+        def exchange(body):
+            context = json.loads(body["messages"][-1]["content"])
+            assert set(context) == {"issue"} and 0 < len(context["issue"]) <= 4096
+            requests.append(index)
+            return scripted_small(index)(body)
+        return exchange
+    def unexpected(*args, **kwargs):
+        pytest.fail("Unexpected network or split access during frozen smoke")
+    monkeypatch.setattr(socket.socket, "connect", unexpected)
+    monkeypatch.setattr(runner, "verify_cohort", unexpected)
+    monkeypatch.setattr(runner, "scripted_small", backend)
+    out = tmp_path / "blind"
+    monkeypatch.setattr(sys, "argv", ["entry", "--retriever-router", "blind_first_turn",
+                                      "--asset-root", str(root), "--output", str(out)])
+    runner.main()
+    assert requests == [0, 1, 2]
+    rows = read_jsonl(out / "per-case.jsonl")
+    assert len(rows) == 6 and {r["instance_id"] for r in rows} == set(runner.SMOKE_IDS)
+    for r in rows:
+        if r["retriever_router"] == "baseline":
+            assert r["small_model"]["calls"] == 0 and r["small_model_first_turn_hit"] is None
+            assert r["main_first_turn_searches"]
+        else:
+            assert r["small_model"]["calls"] == 1 and r["small_model_first_turn_hit"] in (0, 1)
+    assert [r["small_model_first_turn"]["decision"] for r in rows
+            if r["retriever_router"] == "blind_first_turn"] == ["call", "fallback", "no_call"]

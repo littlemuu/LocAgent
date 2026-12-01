@@ -65,12 +65,16 @@ def score_sealed(output, asset_root, expected):
 SMOKE_IDS = ["DS4SD__docling-472", "dask__dask-11609", "ultralytics__ultralytics-17728"]
 
 
-def smoke_ids():
+def frozen_ids():
     ids = json.loads(COHORT_FILE.read_bytes())["instance_ids"]
     digest = sha256("".join(i + "\n" for i in ids).encode()).hexdigest()
     if digest != COHORT_SHA256 or ids[:3] != SMOKE_IDS:
         raise ValueError("smoke_cohort_mismatch")
-    return ids[:3]
+    return ids
+
+
+def smoke_ids():
+    return frozen_ids()[:3]
 
 
 def sampled_backend(backend, samples, secrets):
@@ -95,14 +99,22 @@ def sampled_backend(backend, samples, secrets):
 def evaluate(args):
     root, out = args.asset_root.resolve(), args.output
     dry = args.execution == "dry-run"
-    ids = smoke_ids() if args.smoke else verify_cohort(root)
+    blind_pair = args.retriever_router == "blind_first_turn"
+    if args.smoke:
+        ids = smoke_ids()
+    elif blind_pair:
+        ids = frozen_ids()
+    else:
+        ids = verify_cohort(root)
     if dry:
         ids = ids[:3]
     arms = ARMS if args.retriever_router == "paired" else (args.retriever_router,)
+    if blind_pair:
+        arms = ("baseline", "blind_first_turn")
     public = {r["instance_id"]: r for r in json.loads(verified_bytes(root / DATASET / "public/tasks.json", LOC_PUBLIC))}
     counter = FlashCounter(args.tokenizer or root / "locagent-harness/runs/tokenizer-flash-1017")
     backend = None
-    if not dry and "small_model" in arms:
+    if not dry and ("small_model" in arms or blind_pair):
         backend = LocalChatEndpoint(args.small_model_endpoint, timeout=args.small_model_timeout)
     key = None
     if not dry:
@@ -138,14 +150,16 @@ def evaluate(args):
                     events, dict(scripted=False, session_id=f"{ident}:{arm}"), key, ledger, 0, None)
                 samples = []
                 router = None
-                if arm == "small_model":
+                if arm != "baseline":
                     infer = scripted_small(index) if dry else backend
-                    if args.smoke:
+                    if args.smoke and not blind_pair:
                         infer = sampled_backend(infer, samples, events.secrets)
                     router = RetrieverRouter(infer, model=args.small_model_id)
                 try:
                     result = run_case(task["problem_statement"], snapshot, CurrentRetriever(snapshot), wire,
-                                      Budget(counter, "memory", INPUT, 3), router=router, observe_retrieval=True)
+                                      Budget(counter, "memory", INPUT, 3), observe_retrieval=True,
+                                      router=router if arm == "small_model" else None,
+                                      blind_router=router if arm == "blind_first_turn" else None)
                 except (Exception, KeyboardInterrupt) as exc:
                     reason = type(exc).__name__
                     if ledger is not None:
@@ -156,7 +170,7 @@ def evaluate(args):
                         raise
                     raise SystemExit(f"Run stopped ({reason}). See stop.json and ledger.json.") from None
                 row = events.prediction(result, wire.records)
-                if args.smoke:
+                if args.smoke and not blind_pair:
                     row["output_samples"] = samples
                 row.update(instance_id=ident, retriever_router=arm, execution=args.execution,
                            source_sha256=snapshot.identity, base_commit=task["base_commit"])
@@ -170,7 +184,8 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--smoke", action="store_true", help="Fixed three-case live gate with one shared CNY")
     p.add_argument("--execution", choices=["dry-run", "live"], default="dry-run")
-    p.add_argument("--retriever-router", choices=[*ARMS, "paired"], default="baseline")
+    p.add_argument("--retriever-router", choices=[*ARMS, "paired", "blind_first_turn"], default="baseline",
+                   help="blind_first_turn pairs baseline with one independent retrieval before round 1")
     p.add_argument("--asset-root", type=Path, default=HOME.parent)
     p.add_argument("--tokenizer", type=Path)
     p.add_argument("--output", type=Path, required=True, help="New directory")
@@ -180,8 +195,12 @@ def main():
     p.add_argument("--credentials", type=Path)
     p.add_argument("--limit-cny", type=float, help="Shared cap for all live main-model requests")
     args = p.parse_args()
-    if args.smoke and (args.execution, args.retriever_router, args.limit_cny) != ("live", "paired", 1):
-        p.error("--smoke requires --execution live --retriever-router paired --limit-cny 1")
+    if args.smoke and (args.execution != "live" or args.retriever_router not in ("paired", "blind_first_turn")
+                       or args.limit_cny != 1):
+        p.error("--smoke requires live paired or blind_first_turn and --limit-cny 1")
+    if (args.retriever_router == "blind_first_turn" and args.execution == "live"
+            and not args.smoke and args.limit_cny != 6):
+        p.error("use --smoke --limit-cny 1 for three cases, or --limit-cny 6 for the full pair")
     if not math.isfinite(args.small_model_timeout) or args.small_model_timeout <= 0:
         p.error("small-model timeout must be positive and finite")
     if args.execution == "dry-run":

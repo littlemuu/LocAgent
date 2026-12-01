@@ -1,6 +1,6 @@
 # 单轮检索路由的 Loc-Bench 配对实验
 
-本分支在现有文件定位循环 `locbench_multistep.run_case` 的工具分派处接入 Phase 3G Qwen3-4B GRPO。两个模型之间只传一次检索提案，主 Agent 继续读取原文件、判断证据和提交排序。现有调用方省略 `router` 时执行原工具。配对启动器默认使用 baseline 和离线模型。
+本分支在现有文件定位循环 `locbench_multistep.run_case` 的工具分派处接入 Phase 3G Qwen3-4B GRPO。小模型可审阅主 Agent 的检索提案，也可独立选择开场检索。主 Agent 继续读取原文件、判断证据和提交排序。现有调用方省略 `router` 时执行原工具。配对启动器默认使用 baseline 和离线模型。
 
 ## 运行入口和配对控制
 
@@ -19,7 +19,13 @@ PAIRED_EVAL_ASSET_ROOT="$ASSETS" "$ASSETS/.venv/bin/python" -m pytest -q \
 
 题单复用已有 multistep20 的 SHA-256 固定种子抽样，先排除冻结 holdout ID，再按摘要排序从 78 题取前 20。每次启动都重建题单并验证有序摘要。两臂交替先后，以减小总是某一臂先暖缓存的影响。同题共享经逐文件散列验证的源码快照，分别初始化检索器、工具缓存与路由状态。两臂均使用冻结的 `deepseek-flash`、temperature 0、关闭 thinking、memory 策略、保留最近 3 轮。主模型每题最多 12 轮，输入上限 8,192、输出上限 2,048 token，最多执行 64 次只读工具，每次最多返回 4 KiB，整题最多 96 KiB。[完整题单](cohort.json) · [原多轮定位实验](../docs/locbench-multistep20/report.md)
 
-## 单轮协议
+## 独立首轮检索
+
+`--retriever-router blind_first_turn` 将 Baseline 与盲检索组成一对。每题先让 Qwen 根据公开题面前 4,096 字符和两个工具定义独立决策一次，此时主模型尚未发出请求。有效调用的实际返回页随工具名、参数进入主模型首轮历史，并计入同一份工具次数和证据字节预算。明确跳过、参数非法或超时则直接开始原主模型流程。此后每项检索都由主模型直接执行。
+
+盲检索的轮次为 0，主模型请求从第 1 轮起算。评分器在预测封存后，用首轮实际返回页中的文件路径计算 `small_model_first_turn_hit`。基线第 1 轮可能并行提出多个检索，`main_first_turn_searches` 按原顺序完整保留。真实三题实验使用 `--execution live --smoke --retriever-router blind_first_turn --limit-cny 1`，两组共用一份账本。
+
+## 审阅主 Agent 提案的单轮协议
 
 介入点是主 Agent 提出参数有效、`offset=0` 的 `locagent_retrieve`（标识符 BM25）或 `search_text`（源码字面搜索）。小模型可以跳过、保留或改写这次检索。列文件、翻页、按行阅读和最终作答仍由主 Agent 直接执行。因此实验衡量的是已有检索机会上的干预收益；主 Agent 从未发起检索的题，两臂都没有路由机会。
 

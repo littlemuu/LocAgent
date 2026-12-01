@@ -66,12 +66,14 @@ class ScriptedMain:
 def scripted_small(index):
     """The three frozen cases exercise replacement, bad tool fallback and NO_CALL."""
     def exchange(body):
-        proposed = json.loads(body["messages"][-1]["content"])["proposed"]
+        context = json.loads(body["messages"][-1]["content"])
         if index % 3 == 2:
             raw = reply({"content": "NO_CALL"}, "stop")
         else:
             name = "search_text" if index % 3 == 0 else "unknown_retriever"
-            args = {"query": proposed["arguments"]["query"], "offset": 0}
+            query = (context["proposed"]["arguments"]["query"] if "proposed" in context
+                     else issue_query(context["issue"]))
+            args = {"query": query, "offset": 0}
             text = "<tool_call>" + json.dumps({"name": name, "arguments": args}) + "</tool_call>"
             raw = reply({"content": text}, "stop")
         raw["model"] = body["model"]

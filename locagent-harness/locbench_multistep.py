@@ -9,7 +9,7 @@ from locagent_e2e.locator_policy import SDK_SYSTEM
 from readonly_agent.control import budget_notice
 from readonly_agent.core import BASE, RETRIEVE, FileTools, Limits, encoded
 from readonly_agent.deepseek_wire import finish_message_schema, strict_json, structured_finish
-from retriever_router import SearchDispatch, visible_paths
+from retriever_router import SEARCH, SearchDispatch, visible_paths
 from session_store import safe
 
 
@@ -60,8 +60,41 @@ def schemas():
     return [dict(type="function", function=entry) for entry in entries]
 
 
+def blind_opening(issue, router, tools, limits, secrets, event):
+    """One independent lookup before the first main-model request."""
+    selected, decision = router.choose_opening(issue)
+    name = query = None
+    paths, messages = [], []
+    calls = used = 0
+    if selected is not None:
+        name, args = selected
+        query = safe(args["query"], secrets)
+        capacity = min(limits.page_bytes, limits.source_bytes)
+        calls = 1
+        try:
+            result = safe(tools.respond(name, args, capacity), secrets)
+        except (ValueError, KeyError, TypeError):
+            result = None
+        if result is None or "error" in result or len(encoded(result)) > capacity:
+            decision.decision, decision.fallback_reason = "fallback", "tool_error"
+        else:
+            data = encoded(result)
+            used = len(data)
+            paths = safe(visible_paths(name, args, result, tools), secrets)
+            fn = dict(name=name, arguments=json.dumps(safe(args, secrets), ensure_ascii=False))
+            call = dict(id="blind_opening_0", type="function", function=fn)
+            messages = [dict(role="assistant", content=None, tool_calls=[call]),
+                        dict(role="tool", tool_call_id=call["id"], content=data.decode())]
+        event("tool_attempt", name=name, arguments=safe(args, secrets), invalid=not messages,
+              delivered=bool(messages), paths=paths)
+    event("blind_opening", name=name, query=query, paths=paths, **asdict(decision))
+    return messages, calls, used
+
+
 def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None,
-             project_memory="", router=None, observe_retrieval=False):
+             project_memory="", router=None, observe_retrieval=False, blind_router=None):
+    if blind_router is not None and router is not None:
+        raise ValueError("select_one_retrieval_mode")
     tools = FileTools(snapshot, retriever)
     dispatch = SearchDispatch(tools, router)
     offered = schemas()
@@ -91,6 +124,12 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
 
     event.capture_changes = continuation is not None
     interaction = getattr(wire.log, "interaction", None)
+    if blind_router is not None and not state:
+        step = 0
+        opening, calls, used = blind_opening(issue, blind_router, tools, limits, wire.log.secrets, event)
+        if opening:
+            history.extend(opening)
+            call_ids.add(opening[0]["tool_calls"][0]["id"])
     files = []
     for step in range(start, limits.max_requests + 1):
         if interaction and not (state and step == start):
@@ -147,6 +186,10 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
             if name not in names or not call["id"] or call["id"] in call_ids or not isinstance(args, dict):
                 raise ValueError("invalid_paid_tool_call")
             call_ids.add(call["id"])
+            if observe_retrieval and step == 1 and name in SEARCH:
+                query = args.get("query")
+                event("main_opening_search", name=name, query=safe(query, wire.log.secrets)
+                      if isinstance(query, str) else None)
             if interaction:
                 event("tool_start", name=name, arguments=args)
             if name == "finish":
