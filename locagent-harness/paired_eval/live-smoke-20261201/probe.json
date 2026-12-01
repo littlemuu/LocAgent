@@ -1,0 +1,25 @@
+{
+  "model": "qwen3-4b-grpo",
+  "usage": {
+    "prompt_tokens": 507,
+    "completion_tokens": 27,
+    "total_tokens": 534
+  },
+  "checkpoint_sha256": "ecbd2c83f9e72fe5abb041bcf8c7750b78a65712e864c7ed2f1ee5eab930fd62",
+  "decision": {
+    "decision": "call",
+    "fallback_reason": null,
+    "invalid": false,
+    "invoked": true,
+    "prompt_tokens": 507,
+    "completion_tokens": 27,
+    "latency_ms": 1498.7517920089886
+  },
+  "parsed": [
+    "search_text",
+    {
+      "query": "parse_config",
+      "offset": 0
+    }
+  ]
+}

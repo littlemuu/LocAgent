@@ -6,6 +6,7 @@ import importlib.util
 import json
 import math
 import os
+import re
 from pathlib import Path
 
 from bindings import CONFIG, HOME
@@ -16,13 +17,14 @@ from locagent_e2e.common import write_json
 from locbench_multistep import FlashCounter, INPUT, LIMITS, run_case
 from paired_eval.metrics import ARMS, CaseEvents, report, score
 from paired_eval.stubs import ScriptedMain, scripted_small
-from paired_eval.subset import COHORT_SHA256, SCORER_SHA256, verify_cohort
+from paired_eval.subset import COHORT_FILE, COHORT_SHA256, SCORER_SHA256, verify_cohort
 from phase6_ledger import Phase6Ledger
 from phase6_repair import verified_bytes
 from readonly_agent.core import Snapshot
 from retriever_router import LocalChatEndpoint, RetrieverRouter
 from scope import check_credentials
 from session import Transport
+from session_store import safe
 
 DATASET = Path("locbench-task-independent-20261118")
 SCORER = Path("locbench-localization-preflight-20261118/methods.py")
@@ -53,13 +55,47 @@ def score_sealed(output, asset_root, expected):
     with (output / "per-case.jsonl").open("x", encoding="utf-8") as stream:
         for row in scored:
             write_row(stream, row)
-    (output / "comparison.md").write_text(report(scored, rows[0]["execution"]), encoding="utf-8")
+    comparison = report(scored, rows[0]["execution"])
+    if all("output_samples" in r for r in scored):
+        from paired_eval.smoke_report import smoke_report
+        comparison += smoke_report(scored)
+    (output / "comparison.md").write_text(comparison, encoding="utf-8")
+
+
+SMOKE_IDS = ["DS4SD__docling-472", "dask__dask-11609", "ultralytics__ultralytics-17728"]
+
+
+def smoke_ids():
+    ids = json.loads(COHORT_FILE.read_bytes())["instance_ids"]
+    digest = sha256("".join(i + "\n" for i in ids).encode()).hexdigest()
+    if digest != COHORT_SHA256 or ids[:3] != SMOKE_IDS:
+        raise ValueError("smoke_cohort_mismatch")
+    return ids[:3]
+
+
+def sampled_backend(backend, samples, secrets):
+    def invoke(body):
+        try:
+            response = backend(body)
+        except Exception:
+            if len(samples) < 3:
+                samples.append(None)
+            raise
+        if len(samples) < 3:
+            # This records only public proposals and model output, never headers or API credentials.
+            choices = response.get("choices") if isinstance(response, dict) else None
+            sample = dict(proposed=json.loads(body["messages"][-1]["content"])["proposed"],
+                          choices=choices)
+            clean = safe(sample, secrets)
+            samples.append(json.loads(re.sub(r"hf_[A-Za-z0-9]+", "[redacted]", json.dumps(clean))))
+        return response
+    return invoke
 
 
 def evaluate(args):
     root, out = args.asset_root.resolve(), args.output
     dry = args.execution == "dry-run"
-    ids = verify_cohort(root)
+    ids = smoke_ids() if args.smoke else verify_cohort(root)
     if dry:
         ids = ids[:3]
     arms = ARMS if args.retriever_router == "paired" else (args.retriever_router,)
@@ -77,7 +113,7 @@ def evaluate(args):
             raise ValueError("invalid_credential_configuration")
     out.mkdir(parents=True, exist_ok=False)
     ledger = None if dry else Phase6Ledger(out / "ledger.json", args.limit_cny, bound_by_request_bytes=True)
-    write_json(out / "run.json", dict(execution=args.execution, main_model=CONFIG["model"], main_transport=(
+    write_json(out / "run.json", dict(smoke=args.smoke, execution=args.execution, main_model=CONFIG["model"], main_transport=(
         "scripted" if dry else "paid"), small_model=args.small_model_id, small_transport=(
         "scripted" if dry else "self_hosted"), cohort_sha256=COHORT_SHA256, instance_ids=ids, arms=arms,
         scorer_sha256=SCORER_SHA256, temperature=CONFIG["temperature"], thinking=CONFIG["thinking"],
@@ -100,9 +136,13 @@ def evaluate(args):
                 events = CaseEvents((key,) if key else ())
                 wire = ScriptedMain(events, counter) if dry else Transport(
                     events, dict(scripted=False, session_id=f"{ident}:{arm}"), key, ledger, 0, None)
+                samples = []
                 router = None
                 if arm == "small_model":
-                    router = RetrieverRouter(scripted_small(index) if dry else backend, model=args.small_model_id)
+                    infer = scripted_small(index) if dry else backend
+                    if args.smoke:
+                        infer = sampled_backend(infer, samples, events.secrets)
+                    router = RetrieverRouter(infer, model=args.small_model_id)
                 try:
                     result = run_case(task["problem_statement"], snapshot, CurrentRetriever(snapshot), wire,
                                       Budget(counter, "memory", INPUT, 3), router=router, observe_retrieval=True)
@@ -116,6 +156,8 @@ def evaluate(args):
                         raise
                     raise SystemExit(f"Run stopped ({reason}). See stop.json and ledger.json.") from None
                 row = events.prediction(result, wire.records)
+                if args.smoke:
+                    row["output_samples"] = samples
                 row.update(instance_id=ident, retriever_router=arm, execution=args.execution,
                            source_sha256=snapshot.identity, base_commit=task["base_commit"])
                 write_row(stream, row)
@@ -126,6 +168,7 @@ def evaluate(args):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--smoke", action="store_true", help="Fixed three-case live gate with one shared CNY")
     p.add_argument("--execution", choices=["dry-run", "live"], default="dry-run")
     p.add_argument("--retriever-router", choices=[*ARMS, "paired"], default="baseline")
     p.add_argument("--asset-root", type=Path, default=HOME.parent)
@@ -137,6 +180,8 @@ def main():
     p.add_argument("--credentials", type=Path)
     p.add_argument("--limit-cny", type=float, help="Shared cap for all live main-model requests")
     args = p.parse_args()
+    if args.smoke and (args.execution, args.retriever_router, args.limit_cny) != ("live", "paired", 1):
+        p.error("--smoke requires --execution live --retriever-router paired --limit-cny 1")
     if not math.isfinite(args.small_model_timeout) or args.small_model_timeout <= 0:
         p.error("small-model timeout must be positive and finite")
     if args.execution == "dry-run":

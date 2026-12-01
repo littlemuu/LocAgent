@@ -171,3 +171,20 @@ def test_offline_paired_cli_on_frozen_locbench_snapshots(tmp_path, monkeypatch):
         if row["instance_id"] in ids:
             assert row["problem_statement"][:60] not in raw
     assert '"messages"' not in raw and '"problem_statement"' not in raw
+
+
+def test_real_smoke_gate_uses_pinned_ids_and_one_shared_yuan(monkeypatch):
+    import eval_retriever_router as runner
+    assert runner.smoke_ids() == ["DS4SD__docling-472", "dask__dask-11609", "ultralytics__ultralytics-17728"]
+    seen = []
+    monkeypatch.setattr(runner, "evaluate", seen.append)
+    args = ["entry", "--output", "unused", "--smoke", "--execution", "live",
+            "--credentials", "unused", "--small-model-endpoint", "http://127.0.0.1:18060/v1",
+            "--retriever-router", "paired", "--limit-cny"]
+    for cap in ("0.5", "6"):
+        monkeypatch.setattr(sys, "argv", [*args, cap])
+        with pytest.raises(SystemExit):
+            runner.main()
+    monkeypatch.setattr(sys, "argv", [*args, "1"])
+    runner.main()
+    assert len(seen) == 1 and seen[0].limit_cny == 1
