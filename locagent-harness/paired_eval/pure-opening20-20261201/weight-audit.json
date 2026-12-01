@@ -1,0 +1,22 @@
+{
+  "base": {
+    "repo": "Qwen/Qwen3-4B-Instruct-2507",
+    "revision": "cdbee75f17c01a7cc42f958dc650907174af0554",
+    "weight_files": {
+      "model-00001-of-00003.safetensors": 3957900840,
+      "model-00002-of-00003.safetensors": 3987450520,
+      "model-00003-of-00003.safetensors": 99630640
+    },
+    "weight_sha256": {
+      "model-00001-of-00003.safetensors": "75311d91bb08cf0b882913da464a1e722a31fb44db35208663487efb7a3d8ed6",
+      "model-00002-of-00003.safetensors": "0b48adbb1f60e901153d91907ba11ce63bd4b8b584482e730f48808d055dfba1",
+      "model-00003-of-00003.safetensors": "7dd39ccca5e4de123c74c14af44c9bf2eb75df33b4614382af0134528e060d5d"
+    }
+  },
+  "adapter": {
+    "checkpoint": "outputs/phase3g/grpo/checkpoint-200",
+    "weight_sha256": "ecbd2c83f9e72fe5abb041bcf8c7750b78a65712e864c7ed2f1ee5eab930fd62"
+  },
+  "serving": "local 5090; every base shard and adapter verified before server READY; frozen base via PEFT disable_adapter, GRPO via active adapter; bf16",
+  "source": "tool-use/configs/phase2_model.json and tool-use/reports/phase3g/train_run.json"
+}

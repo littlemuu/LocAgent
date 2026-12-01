@@ -1,4 +1,6 @@
 """Single-client loopback chat endpoint for the frozen Phase 3G checkpoint."""
+import argparse
+from contextlib import nullcontext
 from hashlib import file_digest
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -13,6 +15,11 @@ ADAPTER = "ecbd2c83f9e72fe5abb041bcf8c7750b78a65712e864c7ed2f1ee5eab930fd62"
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--with-base", action="store_true", help="Also offer the frozen base with adapters disabled")
+    args = parser.parse_args()
+    aliases = {ALIAS, "qwen3-4b-base"} if args.with_base else {ALIAS}
     root = Path.cwd()
     manifest = json.loads((root / "phase2_model.json").read_bytes())
     for path, expected in [(root / "base" / f, h) for f, h in manifest["weight_sha256"].items()] + [
@@ -41,12 +48,13 @@ def main():
                 if not 0 < size <= 100000:
                     raise ValueError()
                 body = json.loads(self.rfile.read(size))
-                if body["model"] != ALIAS or not 1 <= body["max_tokens"] <= 128:
+                if body["model"] not in aliases or not 1 <= body["max_tokens"] <= 128:
                     raise ValueError()
                 text = tok.apply_chat_template(body["messages"], tools=body["tools"], tokenize=False,
                                                add_generation_prompt=True, enable_thinking=False)
                 in_ids = tok(text, add_special_tokens=False, return_tensors="pt").input_ids.to("cuda")
-                with torch.inference_mode():
+                adapter_context = model.disable_adapter() if body["model"] == "qwen3-4b-base" else nullcontext()
+                with torch.inference_mode(), adapter_context:
                     ids = model.generate(in_ids, attention_mask=torch.ones_like(in_ids),
                                          max_new_tokens=body["max_tokens"], do_sample=False,
                                          pad_token_id=tok.eos_token_id)[0, in_ids.shape[1]:].tolist()
@@ -54,7 +62,7 @@ def main():
                 eos = model.generation_config.eos_token_id
                 stopped = bool(ids and ids[-1] in (eos if isinstance(eos, list) else [eos]))
                 content = tok.decode(ids[:-1] if stopped else ids, skip_special_tokens=False)
-                payload = json.dumps(dict(model=ALIAS, choices=[dict(finish_reason="stop" if stopped else "length",
+                payload = json.dumps(dict(model=body["model"], choices=[dict(finish_reason="stop" if stopped else "length",
                     message=dict(role="assistant", content=content))], usage=dict(prompt_tokens=in_ids.shape[1],
                     completion_tokens=count, total_tokens=in_ids.shape[1] + count))).encode()
             except Exception as exc:
@@ -66,7 +74,7 @@ def main():
             self.end_headers()
             self.wfile.write(payload)
 
-    server = HTTPServer(("127.0.0.1", 8000), Handler)
+    server = HTTPServer(("127.0.0.1", args.port), Handler)
     print("READY", ALIAS, ADAPTER, flush=True)
     server.serve_forever()
 

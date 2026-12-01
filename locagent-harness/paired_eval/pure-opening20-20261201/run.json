@@ -1,0 +1,1 @@
+{"api_cny":0,"cohort_sha256":"ee86d3b3c66bc03ed0439dfdc035cf01c6fb11738c5a3010c0b5183619eddaa8","expected_adapter_sha256":"ecbd2c83f9e72fe5abb041bcf8c7750b78a65712e864c7ed2f1ee5eab930fd62","issue_chars":4096,"max_tokens":128,"models":["qwen3-4b-base","qwen3-4b-grpo"],"page_bytes":4096,"temperature":0,"thinking":false,"wall_seconds":97.44191516700084}
