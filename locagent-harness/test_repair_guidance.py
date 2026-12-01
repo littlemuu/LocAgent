@@ -9,7 +9,7 @@ import local_workspace
 from bindings import DockerSandbox
 from guided_docker import GuidedDockerSandbox
 from loop import run, Tools
-from repair_guidance import configured_guidance, countdown, probe_key, RepairGuidance, SCRATCH_NOTE, STALL
+from repair_guidance import configured_guidance, countdown, probe_key, RepairGuidance, SCRATCH_NOTE, LEGACY_SCRATCH_NOTE, STALL
 from run import ScriptedTransport
 import session
 from session_store import records, writer
@@ -28,6 +28,8 @@ print(x.dtype)'"""
     assert probe_key(original) != probe_key(original[:-1] + "\nx = next_item()\nprint(x.chunks)'")
     assert probe_key("python -c 'print(f())'") != probe_key("python -c 'print(f()); print(f())'")
     assert probe_key("pytest  -q  test_a.py") == probe_key("pytest -q 'test_a.py'")
+    assert probe_key("pytest", "workspace/") == probe_key("pytest")
+    assert probe_key("pytest", "scratch/tests") != probe_key("pytest", "workspace/tests")
     assert probe_key("python -m unittest") and probe_key('python "$SCRATCH/probe.py"')
     for command in ("ls", "sed -n 1,10p src.py", "python -c 'print(open(f).read())'", "python -c '"):
         assert probe_key(command) is None
@@ -54,6 +56,21 @@ def test_missing_fingerprint_cannot_confirm_stall():
     assert configured_guidance({}, {}) is None
     with pytest.raises(ValueError):
         RepairGuidance(window=2, threshold=3)
+
+
+@pytest.mark.parametrize(("batches", "pattern", "offsets"), [
+    (["A", "A", "A"], "repeated_probe", [-2, -1, 0]),
+    (["A", "B", "A", "B", "A"], "alternating", [-4, -2, 0]),
+    (["A", "B", "A", "C", "A"], "repeated_probe", [-4, -2, 0]),
+    (["A", ["B", "C"], "A", "B", "A"], "repeated_probe", [-4, -2, 0]),
+    ([["A", "B"], ["A", "B"], [], [], [], ["B", "A"]], "repeated_probe", [-5, -4, 0]),
+])
+def test_trigger_witness(batches, pattern, offsets):
+    guard = RepairGuidance()
+    guard.digest = "base"
+    alerts = [guard.observe_match(batch, "base") for batch in batches]
+    assert alerts == [None] * (len(batches) - 1) + [dict(key="A", pattern=pattern, offsets=offsets)]
+    assert guard.observe_match(["A"], "base") is None
 
 
 @pytest.mark.parametrize(("interactive", "flags", "enabled"), [
@@ -115,25 +132,65 @@ def test_feedback_on_wire_and_terminal(tmp_path, monkeypatch, budget, edited, ta
         assert sum(countdown(not edited) in line for line in lines) == 1
 
 
+@pytest.mark.parametrize("pending", [False, True])
+def test_legacy_checkpoint_shell_instruction(tmp_path, pending):
+    old_prompt = LEGACY_SCRATCH_NOTE + "\nRepair the issue."
+    state = dict(step=1, messages=[dict(role="system", content=old_prompt), dict(role="user", content="repair")])
+    call = dict(id="finish", type="function", function=dict(name="finish", arguments='{"message":"done"}'))
+    wire = ScriptedTransport([dict(choices=[dict(finish_reason="tool_calls",
+                        message=dict(role="assistant", content=None, tool_calls=[call]))])])
+    wire.pending = pending
+    path = tmp_path/"session.jsonl"
+    with writer(path, new=True) as log:
+        status = run(dict(instance_id="fixture", problem_statement="repair"), wire, Tools(SimpleNamespace(execute=None)),
+                     2, log, guidance=RepairGuidance(), continuation=SimpleNamespace(state=state))
+    assert status == "finish_tool"
+    request = next(row for row in records(path) if row["event"] == "request")
+    expected = old_prompt if pending else SCRATCH_NOTE + "\nRepair the issue."
+    assert request["body"]["messages"][0]["content"] == expected
+
+
 @pytest.mark.parametrize("mode", ["tempdir", "worktree"])
 def test_session_drafts_across_review_resume_and_stale_cd(tmp_path, mode):
     from local_repair import LocalCheckpoint, checkpoint_path
     source = tmp_path/"source"
     source.mkdir()
     (source/"main.py").write_text("baseline\n")
+    subdir = "source subdir\nwith ' quote"
+    (source/subdir).mkdir()
     capsule = tmp_path/"active"
     local_workspace.make_capsule(source, capsule, mode)
     box = local_workspace.Workspace(tmp_path, capsule, session_drafts=True)
-    with box.stage(box, 'cd "$SCRATCH" && printf draft > repro') as (result, diff, adopt):
-        assert result["exit_code"] == 0 and diff == ""
-        adopt()
-    with box.stage(box, 'printf changed > "$SCRATCH/repro" && echo edit >> main.py') as (_, diff, _):
-        assert "+edit" in diff
+    journal = tmp_path/"review.jsonl"
+    with writer(journal, new=True) as log:
+        choices = iter(["y", "y", "n", "n"])
+        ui = Terminal(log, "memory", read=lambda _: next(choices))
+        tools = Tools(box)
+        ui.guard_tools(tools, source=box.source, stage=box.stage)
+        bash = tools.functions["bash"]
+        result = bash('mkdir "$SCRATCH/nested dir" && cd "$SCRATCH/nested dir" && printf draft > repro')
+        assert result["exit_code"] == 0
+        assert result["shell_cwd"] == "workspace/" and result["stderr"] == ""
+        assert bash("cat repro")["stdout"] == "draft"
+        assert tools.read("main.py")["exit_code"] == 0
+        assert bash('printf changed > repro && cd "$WORKSPACE" && echo edit >> main.py') == {"error": "用户拒绝"}
+        assert bash('cd "$WORKSPACE"') == {"error": "用户拒绝"}
+    reviews = [r for r in records(journal) if r["event"] == "approval"]
+    assert [r["name"] for r in reviews] == ["bash", "bash", "bash diff", "bash"]
+    assert "+edit" in reviews[2]["diff"]
     checkpoint = LocalCheckpoint([], tmp_path, box, None)
     checkpoint.save(1, [], guidance_state=RepairGuidance().snapshot())
     new_box = local_workspace.Workspace(tmp_path, checkpoint_path(tmp_path, checkpoint.state), session_drafts=True)
-    assert new_box.execute('cat "$SCRATCH/repro"')["stdout"] == "draft"
+    restored = new_box.execute("cat repro")
+    assert restored["shell_cwd"] == "scratch/nested dir" and restored["stdout"] == "draft"
+    assert new_box.execute(f'cd "$WORKSPACE/{subdir}" && exit 7')["exit_code"] == 7
+    observed = new_box.execute("cat ../main.py")
+    assert observed["stdout"] == "baseline\n" and observed["stderr"] == ""
+    assert json.loads(json.dumps(observed))["shell_cwd"] == "workspace/" + subdir
     assert local_workspace.compare(source, new_box.root) == ""
+    (new_box.root/subdir).rmdir()
+    fallback = new_box.execute("cat main.py")
+    assert fallback["shell_cwd"] == "workspace/" and "Saved shell directory" in fallback["stderr"]
     bad = new_box.execute("cd /nonexistent-session-cwd")
     assert bad["exit_code"] != 0 and "workspace root" in bad["stderr"] and "$SCRATCH" in bad["stderr"]
 
@@ -146,7 +203,7 @@ def test_docker_command_uses_session_scratch(monkeypatch):
     monkeypatch.setattr(DockerSandbox, "execute", execute)
     result = GuidedDockerSandbox("fixture", "base").execute('cd /gone')
     assert result["exit_code"] == 1 and "workspace root" in result["stderr"]
-    assert len(seen) == 1 and 'mkdir -p "$SCRATCH"' in seen[0] and seen[0].endswith('cd /gone')
+    assert len(seen) == 1 and 'mkdir -p "$SCRATCH"' in seen[0] and seen[0].endswith('cd /gone\n)')
 
 
 def test_scripted_local_session_resume_delivers_pending_reminders(tmp_path, monkeypatch):

@@ -1,9 +1,11 @@
 """Opt-in shell environment for a repair container (including its review forks)."""
 from bindings import DockerSandbox
-from repair_guidance import cwd_hint
+from session_shell import prepare_command, shell_result
 
 
 class GuidedDockerSandbox(DockerSandbox):
     def execute(self, command, **kwargs):
-        prefix = 'export SCRATCH=/tmp/locagent-session-drafts && mkdir -p "$SCRATCH" && '
-        return cwd_hint(super().execute(prefix + command, **kwargs))
+        script, marker = prepare_command(command, "/testbed", "/tmp/locagent-session-drafts",
+                                         "/tmp/locagent-session-cwd")
+        # The base adapter prefixes this script with "conda activate testbed &&".
+        return shell_result(super().execute("(\n" + script + "\n)", **kwargs), marker)

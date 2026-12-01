@@ -170,14 +170,19 @@ def test_paid_repair_reuses_confirmed_reply_without_post(tmp_path):
 
 
 @pytest.mark.parametrize("approve", [False, True])
-def test_shell_transaction_reviews_real_git_tree_in_disposable_copy(tmp_path, approve):
-    """Use real git trees, with only the Docker lifecycle replaced by temporary dirs."""
+def test_shell_transaction_reviews_real_git_tree_in_disposable_copy(tmp_path, approve, monkeypatch):
+    """Run Git and guided shell commands inside fixture dirs, with no Docker daemon."""
     import shutil
+    import shlex
     import subprocess
+    from bindings import DockerSandbox
+    from guided_docker import GuidedDockerSandbox
     from interactive_shell import staged_shell
 
-    class Box:
-        started, name = True, "original"
+    class Box(GuidedDockerSandbox):
+        def __init__(self):
+            self.started, self.name = True, "original"
+
         def cli(self, args, **kwargs):
             if args[0] == "inspect":
                 return subprocess.CompletedProcess(args, 0, b"[]")
@@ -186,29 +191,39 @@ def test_shell_transaction_reviews_real_git_tree_in_disposable_copy(tmp_path, ap
             return subprocess.CompletedProcess(args, 0, b"")
 
         def exec_raw(self, args):
-            root = tmp_path/self.name
+            root = tmp_path/self.name/"testbed"
             argv = [arg.replace("/tmp/locagent-review-", str(tmp_path/"git-"))
                        .replace("/testbed", str(root)) for arg in args]
             return subprocess.run(argv, cwd=root, capture_output=True, check=False)
 
-        def execute(self, **kwargs):
-            (tmp_path/self.name/"old.py").write_text("after\n")
-            return {"exit_code": 0}
-
         def close(self):
             shutil.rmtree(tmp_path/self.name)
 
-    original = tmp_path/"original"
-    original.mkdir()
+    def local_execute(box, script, **kwargs):
+        root = tmp_path/box.name
+        script = script.replace("/testbed", shlex.quote(str(root/"testbed"))).replace(
+            "/tmp/locagent-session-", shlex.quote(str(root/"temp")) + "/locagent-session-")
+        result = subprocess.run(["/bin/bash", "-c", script], cwd=root/"testbed", capture_output=True, text=True)
+        return dict(exit_code=result.returncode, stdout=result.stdout, stderr=result.stderr)
+
+    monkeypatch.setattr(DockerSandbox, "execute", local_execute)
+    original = tmp_path/"original"/"testbed"
+    original.mkdir(parents=True)
+    (original.parent/"temp").mkdir()
     (original/"old.py").write_text("before\n")
     box = Box()
-    with staged_shell(box, "fixture") as (result, diff, adopt):
+    assert box.execute('cd "$SCRATCH" && echo original > draft')["exit_code"] == 0
+    with staged_shell(box, 'echo proposed > draft && cd "$WORKSPACE" && echo after > old.py') as (result, diff, adopt):
         assert result["exit_code"] == 0
+        assert result["shell_cwd"] == "scratch/"
         assert "-before" in diff and "+after" in diff
         assert (original/"old.py").read_text() == "before\n"
         if approve:
             adopt()
-    assert (tmp_path/box.name/"old.py").read_text() == ("after\n" if approve else "before\n")
+    assert (tmp_path/box.name/"testbed"/"old.py").read_text() == ("after\n" if approve else "before\n")
+    subsequent = box.execute('cat "$SCRATCH/draft"')
+    assert subsequent["shell_cwd"] == ("workspace/" if approve else "scratch/")
+    assert subsequent["stdout"] == ("proposed\n" if approve else "original\n")
 
 
 def test_preview_includes_editor_newline_normalization():

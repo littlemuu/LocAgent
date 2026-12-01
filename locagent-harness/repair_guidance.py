@@ -7,8 +7,11 @@ import re
 import shlex
 
 STALL = "你已多次得到相同的复现结果。请说明新发现的证据，或提出一个最小修改并运行目标测试验证。"
-SCRATCH_NOTE = ("Each shell command starts in the workspace root. Use workspace-relative paths and "
-                'keep drafts in "$SCRATCH", a writable session directory outside the final patch.')
+SCRATCH_NOTE = ('Shell commands start in the last accepted directory under "$WORKSPACE" or "$SCRATCH". '
+                'Use "$WORKSPACE" for the workspace root and "$SCRATCH" for persistent drafts outside '
+                'the final patch. Use these variables across commands, as review copies may move.')
+LEGACY_SCRATCH_NOTE = ("Each shell command starts in the workspace root. Use workspace-relative paths and "
+                       'keep drafts in "$SCRATCH", a writable session directory outside the final patch.')
 
 
 def observation_value(node):
@@ -49,7 +52,7 @@ def normalized_python(source):
     return json.dumps(statements)
 
 
-def probe_key(command):
+def probe_key(command, cwd=None):
     """Recognize test invocations and Python probes, never ordinary source reads."""
     if not isinstance(command, str):
         return None
@@ -83,7 +86,9 @@ def probe_key(command):
         make_test = words[:2] in (["make", "test"], ["make", "check"])
         if not (shell_script or test_runner or make_test or program.endswith(".sh")):
             return None
-    return sha256(json.dumps(words).encode()).hexdigest()
+    # Older journals and checkpoints predate cwd persistence and always start at the root.
+    identity = words if cwd in (None, "workspace/") else [cwd, words]
+    return sha256(json.dumps(identity).encode()).hexdigest()
 
 
 class RepairGuidance:
@@ -99,6 +104,10 @@ class RepairGuidance:
         return dict(history=self.history.copy(), warned=self.warned, digest=self.digest)
 
     def observe(self, keys, digest):
+        return self.observe_match(keys, digest) is not None
+
+    def observe_match(self, keys, digest):
+        """Advance one round. Offsets in the returned witness are relative to this round."""
         keys = set(keys)
         if digest != self.digest or digest is None:
             keys.clear()
@@ -112,9 +121,19 @@ class RepairGuidance:
         if not repeated:
             self.warned = False
         if self.warned or not repeated.intersection(keys):
-            return False
+            return None
         self.warned = True
-        return True
+        key = min(repeated.intersection(keys))
+        positions = [i for i, batch in enumerate(self.history) if key in batch][-self.threshold:]
+        # An A/X/A/Y/A trace reaches the same threshold, but is not an A/B alternation.
+        pattern = "repeated_probe"
+        if (all(b - a == 2 for a, b in zip(positions, positions[1:]))
+                and all(self.history[i] == [key] for i in positions)):
+            middle = self.history[positions[0] + 1]
+            if len(middle) == 1 and all(self.history[i + 1] == middle for i in positions[:-1]):
+                pattern = "alternating"
+        offsets = [i - positions[-1] for i in positions]
+        return dict(key=key, pattern=pattern, offsets=offsets)
 
 
 def countdown(empty):
@@ -125,8 +144,8 @@ def countdown(empty):
 def cwd_hint(result):
     err = result.get("stderr", "")
     if re.search(r"\bcd: [^\n]+: No such file or directory", err):
-        return dict(result, stderr=err.rstrip() + '\nEach command starts in the workspace root; '
-                    'use a relative directory or cd "$SCRATCH" for persistent drafts.\n')
+        return dict(result, stderr=err.rstrip() + '\nUse cd "$WORKSPACE" for the workspace root '
+                    'or cd "$SCRATCH" for persistent drafts.\n')
     return result
 
 

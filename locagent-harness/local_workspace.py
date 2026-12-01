@@ -167,7 +167,6 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_arr
     capsule = capsule.resolve()
     home = capsule / "home"
     home.mkdir(exist_ok=True)
-    shell = ["/bin/bash", "--noprofile", "--norc", "-c", command]
     env = dict(PATH=SYSTEM_PATH, HOME=str(home), TMPDIR=str(home), LC_ALL="C",
                GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL="/dev/null",
                GIT_CEILING_DIRECTORIES=str(capsule), GIT_TERMINAL_PROMPT="0")
@@ -176,7 +175,10 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_arr
         if drafts.is_symlink():
             raise ValueError("Session scratch directory was replaced")
         drafts.mkdir(mode=0o700, exist_ok=True)
-        env["SCRATCH"] = str(drafts) if sys.platform == "darwin" else "/task/drafts"
+        from session_shell import prepare_command, shell_result
+        root = capsule if sys.platform == "darwin" else Path("/task")
+        command, cwd_marker = prepare_command(command, root/"tree", root/"drafts", root/"shell-cwd")
+    shell = ["/bin/bash", "--noprofile", "--norc", "-c", command]
     if dask_array:
         env["DASK_DATAFRAME__QUERY_PLANNING"] = "False"
     runtime = venv_runtime(venv) if venv else None
@@ -225,8 +227,7 @@ def confined_shell(capsule, command, timeout_seconds=120, *, venv=None, dask_arr
     result = dict(exit_code=process.returncode, stdout=stdout.decode(errors="replace"),
                   stderr=stderr.decode(errors="replace"))
     if session_drafts:
-        from repair_guidance import cwd_hint
-        return cwd_hint(result)
+        return shell_result(result, cwd_marker)
     return result
 
 

@@ -2,6 +2,8 @@
 
 在 `3221827` 的五份 Dask 日志上离线回放，四场反复复现的配对会话各触发一次停滞提醒，10796 v3 全程零次。五场都在第 21 轮开始前收到倒计时，此时工作树 diff 均为空。这里的“收到”指把新规则应用于已记录轨迹时的投递位置。历史模型未见过提示，离线回放阶段付费请求为 0。[先前的逐轮诊断](interactive-diagnosis.md)
 
+2026-12-01 的后续离线报告补齐了 cwd 跨命令恢复、五场逐轮重放及两个开发队列的故障频率。[Dask 离线重放与多轮故障频率](dask-offline-replay.md)
+
 ## 旧 guard 的启用条件
 
 `Signals.observe` 用新读取的源码区间、首次出现的规范化工具结果、产品代码变化判断进展。`Guard.after` 遇到进展就清零，连续达到指定无进展轮数就提醒并重新计数。`Options.no_progress_guard` 默认为假；在原有研究入口显式指定 `--no-progress-guard --guard-threshold N` 才启用。正式 phase6 R1 设置了 `prelocalize=True` 并传入 `observe_progress=True`，所以有进度事件，实例化 Guard 的条件仍为假。原交互入口沿用同一组默认 Options，也没有传这个开关。仅凭调用链不能推断当初选择这些配置的主观原因。[旧 guard](../locagent-harness/progress.py) · [Options](../locagent-harness/context.py) · [R1 调用](../locagent-harness/phase6_repair.py) · [修复循环](../locagent-harness/loop.py)
@@ -10,9 +12,10 @@
 
 - 新启动的 `session.py start --interactive` 默认启用整组功能。用 `--no-repair-guidance` 关闭。非交互 start 和 phase6 评测均须显式加 `--repair-guidance`。旧会话恢复时沿用原配置。交互 start 支持 `--probe-window N --probe-threshold K`，默认 6、3，要求 2 ≤ K ≤ N。
 - 按不同轮次统计执行过的探针；同一轮多次调用同一探针只计一次。规范化会处理命令空白、常见 Python 探针的语法格式，以及只增加重复顶层观测打印的情形。不同输入和新打印量保留，不合并可能改变状态的函数调用。识别范围包括 Python 内联代码、脚本、常见测试入口及 shell 脚本。普通文件读取、搜索和审阅拒绝不积累命中。具体匹配规则见[检测器](../locagent-harness/repair_guidance.py)。
-- 在同一工作树 diff 下，窗口内任一探针出现 K 次，且本轮再次执行了它，就向下一轮追加题定中文 user 消息。A/B 交替也按各自出现次数计算。一次提醒后，只有 diff 改变或窗口内已没有达到阈值的探针，才允许再次提醒。diff 改变当轮的探针不计入新一段。探针身份按命令计算，无法区分相同命令背后变化的随机状态或被重写的草稿；复杂 shell 包装也可能漏计。
+- 在同一工作树 diff 下，窗口内任一探针出现 K 次，且本轮再次执行了它，就向下一轮追加题定中文 user 消息。A/B 交替也按各自出现次数计算。一次提醒后，只有 diff 改变或窗口内已没有达到阈值的探针，才允许再次提醒。diff 改变当轮的探针不计入新一段。探针身份包含规范化命令和本轮 shell 的起始目录。旧日志的默认目录是工作树根。相同命令背后变化的随机状态、被重写的草稿和复杂 shell 包装仍可能影响判定。
 - 剩 5 轮时，追加含剩余轮数、当前 diff 状态、修改、运行目标测试和 finish 的 user 消息。每次注入单独记为 `repair_stall` 或 `repair_countdown`，`step` 为刚完成的轮次，`target_step` 为将读取消息的轮次，终端同时显示一行。若无法读取 diff，清除连续证据、记录读取错误，倒计时会报告状态未知。检查点保存消息、窗口哈希和停滞段状态。[交互日志与显示](../locagent-harness/terminal_ui.py)
-- shell 中的 `"$SCRATCH"` 是可写会话草稿目录，system 首行说明位置和 cwd 规则。支持从一个命令写脚本、在后续命令用变量读取。本地草稿与候选树同属会话隔离副本，两者位于不同目录。批准后草稿随副本和检查点保存，拒绝有文件差异的命令会丢弃该次副本。最终 patch 只比较候选树。Docker 方案使用独立会话容器内的目录。每条 shell 从工作树根启动；`cd` 到失效路径时保留原错误和退出码，并提示改用相对路径或 `cd "$SCRATCH"`。macOS 审阅副本会更换物理路径，跨命令应保留变量名。[本地隔离](../locagent-harness/local_workspace.py) · [Docker 适配](../locagent-harness/guided_docker.py)
+- 首条 shell 从工作树根启动。之后会恢复上条已接受命令在 `"$WORKSPACE"`（工作树）或 `"$SCRATCH"`（草稿）中留下的目录。沙箱用相对路径保存 cwd，重建审阅副本和从检查点恢复时仍有效。目录已删除时会提示并回到工作树根。在这两个目录之外结束的命令也会回到工作树根。跨命令访问指定文件时可用这两个变量定位。
+- `read`、`edit` 仍按工作树根定位。shell 的人工审阅继续使用原有命令规则。审阅副本获批准后同时保留 cwd、草稿和文件变更，拒绝后丢弃该次副本。只有工作树文件进入最终 patch。容器内的工作树和临时目录也使用相同的 cwd 逻辑。[本地隔离](../locagent-harness/local_workspace.py) · [Docker 适配](../locagent-harness/guided_docker.py) · [cwd 保存与恢复](../locagent-harness/session_shell.py)
 
 ## 五份日志回放
 
