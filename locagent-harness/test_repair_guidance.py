@@ -261,3 +261,19 @@ def test_phase6_r1_requires_explicit_opt_in(tmp_path, monkeypatch, enabled):
                      out, None, 40, **kwargs)
     assert calls == [("R0", kwargs), ("R1", kwargs)]
     assert json.loads((out/"plan.json").read_text()).get("repair_guidance", False) is enabled
+
+
+@pytest.mark.parametrize("command", ["python -c 'print(1)'", "pytest -q tests/test_a.py",
+                                     "python - <<'PYTHON'\nprint(1)\nPYTHON"])
+def test_probe_after_noop_cd(command):
+    root = probe_key(command, "workspace/")
+    assert root
+    for prefix in ('cd "$WORKSPACE" && ', 'cd . && ', 'cd . && cd "$WORKSPACE" && '):
+        assert probe_key(prefix + command, "workspace/") == root
+    for cwd in ("workspace/sub", "scratch/"):
+        assert probe_key('cd "$WORKSPACE" && ' + command, cwd) is None
+        assert probe_key("cd . && " + command, cwd) == probe_key(command, cwd) != root
+    assert probe_key('cd "$WORKSPACE" && ' + command, None) is None
+    for prefix in ('cd sub && ', 'cd "$WORKSPACE/sub" && ', "cd '$WORKSPACE' && ",
+                   'cd "$WORKSPACE" || ', 'cd "$WORKSPACE"; '):
+        assert probe_key(prefix + command, "workspace/") is None

@@ -52,11 +52,20 @@ def normalized_python(source):
     return json.dumps(statements)
 
 
+# Only literal, short-circuiting directory changes can be discarded. Keep
+# the original probe text (including heredoc delimiters and quoting) intact.
+SAME_DIR_PREFIX = re.compile(r'^[ \t]*cd[ \t]+(?P<dir>\.|"\$WORKSPACE")[ \t]*&&\s*')
+
+
 def probe_key(command, cwd=None):
     """Recognize test invocations and Python probes, never ordinary source reads."""
     if not isinstance(command, str):
         return None
     command = re.sub(r'^\s*cd\s+\$\(pwd\)\s*;\s*', '', command)
+    while cwd and (prefix := SAME_DIR_PREFIX.match(command)):
+        if prefix["dir"] != "." and cwd != "workspace/":
+            break
+        command = command[prefix.end():]
     # Keep shell interpolation distinct from a quoted (literal) here-document.
     heredoc = re.fullmatch(
         r"""\s*(\S*python(?:3(?:\.\d+)?)?)\s+(?:-\s+)?<<\s*(['"]?)(\w+)\2[ \t]*\n(.*?)\n\3[ \t]*\s*""",
