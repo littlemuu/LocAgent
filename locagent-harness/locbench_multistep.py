@@ -1,5 +1,7 @@
 """Paired read-only localization with per-request context control."""
+from dataclasses import asdict
 import json
+from time import monotonic
 
 from bindings import CONFIG, HOME
 from experiments.sdk_finish_selfcheck_v7.finish_policy import SELF_CHECK_INSTRUCTION, validate_finish
@@ -7,6 +9,7 @@ from locagent_e2e.locator_policy import SDK_SYSTEM
 from readonly_agent.control import budget_notice
 from readonly_agent.core import BASE, RETRIEVE, FileTools, Limits, encoded
 from readonly_agent.deepseek_wire import finish_message_schema, strict_json, structured_finish
+from retriever_router import SearchDispatch, visible_paths
 from session_store import safe
 
 
@@ -57,8 +60,10 @@ def schemas():
     return [dict(type="function", function=entry) for entry in entries]
 
 
-def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None, project_memory=""):
+def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continuation=None,
+             project_memory="", router=None, observe_retrieval=False):
     tools = FileTools(snapshot, retriever)
+    dispatch = SearchDispatch(tools, router)
     offered = schemas()
     history = [dict(role="system", content=SDK_SYSTEM + "\n" + SELF_CHECK_INSTRUCTION +
                          "\nLimit the answer to file localization and concise evidence for the ranking."),
@@ -70,6 +75,7 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
     state = continuation.state if continuation else None
     start = state["step"] if state else 1
     if state:
+        dispatch.empty_streak = state.get("router_empty_streak", 0)
         history = state["messages"]
         calls, used, memory_rounds = state["calls"], state["used"], state["memory_rounds"]
         compressed, call_ids = set(state["compressed"]), set(state["call_ids"])
@@ -109,14 +115,18 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
             continuation.save(step, messages=history, prepared_request=request, input_tokens=size,
                               calls=calls, used=used, memory_rounds=memory_rounds,
                               compressed=sorted(compressed), call_ids=sorted(call_ids),
-                              reader_nonce=tools.line_reader.nonce, issued=tools.line_reader.issued)
+                              reader_nonce=tools.line_reader.nonce, issued=tools.line_reader.issued,
+                              **({"router_empty_streak": dispatch.empty_streak} if router is not None else {}))
         has_memory = any(m.get("name") == "working_memory" for m in request["messages"])
         memory_rounds += has_memory
         if not (continuation and wire.pending):
             event("request", body=request)
+        if observe_retrieval:
+            start_time = monotonic()
         raw = wire.exchange(request)
         receipt = wire.records[-1]
-        event("response", usage=receipt["usage"], settled_nanocny=receipt["settled_nanocny"])
+        event("response", usage=receipt["usage"], settled_nanocny=receipt["settled_nanocny"],
+              **({"latency_ms": (monotonic() - start_time) * 1000} if observe_retrieval else {}))
         if receipt["usage"]["prompt_tokens"] > budget.tokens:
             raise ValueError("provider_input_exceeds_hard_limit")
         if continuation:
@@ -128,9 +138,10 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
         batch = response["tool_calls"]
         if not 1 <= len(batch) <= 16 or response["role"] != "assistant":
             raise ValueError("invalid_paid_tool_calls")
-        history.append(dict(role="assistant", content=response.get("content"), tool_calls=batch))
+        executed_batch = list(batch) if router is not None else batch
+        history.append(dict(role="assistant", content=response.get("content"), tool_calls=executed_batch))
         names = {entry["function"]["name"] for entry in active}
-        for call in batch:
+        for index, call in enumerate(batch):
             fn = call["function"]
             name, args = fn["name"], strict_json(fn["arguments"])
             if name not in names or not call["id"] or call["id"] in call_ids or not isinstance(args, dict):
@@ -145,13 +156,22 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
                 status = "completed"
                 break
             capacity = min(limits.page_bytes, limits.source_bytes-used)
-            result = None
+            result, attempts = None, []
             if calls < limits.max_tool_calls and capacity >= 64:
-                calls += 1
-                try:
-                    result = tools.respond(name, args, capacity)
-                except (ValueError, KeyError, TypeError) as exc:
-                    result = {"error": type(exc).__name__}
+                outcome = dispatch.execute(issue, name, args, capacity, limits.max_tool_calls - calls)
+                attempts = outcome.attempts
+                calls += len(attempts)
+                result = outcome.result
+                if outcome.decision is not None:
+                    event("router_decision", proposed_tool=name,
+                          executed_tool=outcome.name if attempts else None,
+                          arguments_changed=bool(attempts) and outcome.args != args,
+                          **asdict(outcome.decision))
+                if outcome.name != name or outcome.args != args:
+                    # Correlate the result/next_offset with the call actually executed.
+                    # Keep the provider's original receipt unmodified.
+                    name, args = outcome.name, outcome.args
+                    executed_batch[index] = dict(call, function=dict(fn, name=name, arguments=json.dumps(args)))
             if result is None:
                 result = {"error": "investigation_closed"}
             if interaction and name == "locagent_retrieve" and "text" in result:
@@ -161,6 +181,12 @@ def run_case(issue, snapshot, retriever, wire, budget, limits=LIMITS, *, continu
             if len(data) > capacity:
                 # No evidence bytes remain even for an error envelope.
                 data = b""
+            if observe_retrieval:
+                for j, (tool, arguments, invalid) in enumerate(attempts):
+                    delivered = bool(data) and j == len(attempts) - 1
+                    paths = visible_paths(tool, arguments, result, tools) if delivered else []
+                    event("tool_attempt", name=tool, arguments=safe(arguments, wire.log.secrets),
+                          invalid=invalid, delivered=delivered, paths=safe(paths, wire.log.secrets))
             used += len(data)
             msg = dict(role="tool", tool_call_id=call["id"], content=data.decode())
             event("tool_result", message=msg, bytes=len(data), cumulative_bytes=used,
