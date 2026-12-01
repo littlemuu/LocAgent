@@ -132,6 +132,14 @@ def report(rows, wall):
     for a, b in representative(pairs):
         lines.append(f"| {a['instance_id']} | {decision_text(a)} ({len(a['returned_paths'])}) | "
                      f"{decision_text(b)} ({len(b['returned_paths'])}) | {a['hit_at_5']} → {b['hit_at_5']} |")
+    lines += ["", "## 冻结题单逐题对照", "",
+              "按冻结题单顺序排列。排名从 1 开始，按首轮返回页内不同文件的首次出现顺序计算。"
+              "“—”表示返回页中没有金标文件，包括未执行检索的情况。", "",
+              "| 题号 | 基座工具与 query | 基座首个金标排名 | GRPO 工具与 query | GRPO 首个金标排名 |",
+              "|---|---|---:|---|---:|"]
+    for a, b in pairs:
+        lines.append(f"| {a['instance_id']} | {decision_text(a)} | {a['first_gold_rank'] or '—'} | "
+                     f"{decision_text(b)} | {b['first_gold_rank'] or '—'} |")
     lines += ["", "[40 条逐题结果](per-case.jsonl) · [评分前预测](predictions.jsonl) · "
               "[封存摘要](predictions.sha256) · [运行配置](run.json)"]
     return "\n".join(lines) + "\n"

@@ -34,4 +34,31 @@ RTX 5090 的同一服务进程逐片校验了 Qwen3-4B-Instruct-2507 和 Phase 3
 | UKPLab__sentence-transformers-3073 | locagent_retrieve "NoDuplicatesBatchSampler.py" (0) | search_text "NoDuplicatesBatchSampler" (4) | 0 → 1 |
 | DS4SD__docling-472 | locagent_retrieve "pandas.read_csv(io.StringIO(decoded_data), sep=\"\\t\")" (0) | NO_CALL (0) | 0 → 0 |
 
+## 冻结题单逐题对照
+
+按冻结题单顺序排列。排名从 1 开始，按首轮返回页内不同文件的首次出现顺序计算。“—”表示返回页中没有金标文件，包括未执行检索的情况。
+
+| 题号 | 基座工具与 query | 基座首个金标排名 | GRPO 工具与 query | GRPO 首个金标排名 |
+|---|---|---:|---|---:|
+| DS4SD__docling-472 | locagent_retrieve "pandas.read_csv(io.StringIO(decoded_data), sep=\"\\t\")" | — | NO_CALL | — |
+| dask__dask-11609 | locagent_retrieve "to_dask_dataframe" | — | NO_CALL | — |
+| ultralytics__ultralytics-17728 | locagent_retrieve "augment.py line 1500" | 1 | search_text "augment.py line1500" | — |
+| UKPLab__sentence-transformers-3073 | locagent_retrieve "NoDuplicatesBatchSampler.py" | — | search_text "NoDuplicatesBatchSampler" | 1 |
+| ultralytics__ultralytics-17499 | locagent_retrieve "Results.save_crop" | 1 | search_text "Save_crop method" | — |
+| langchain-ai__langgraph-2724 | locagent_retrieve "RunnableConfig configurable thread_id" | — | NO_CALL | — |
+| langchain-ai__langgraph-2571 | locagent_retrieve "AsyncPostgresSaver setup method" | 1 | 非法或失败（invalid_format） | — |
+| vitalik__django-ninja-1349 | locagent_retrieve "HttpUrl response schema" | 1 | search_text "HttpUrl" | — |
+| UKPLab__sentence-transformers-3126 | locagent_retrieve "CrossEncoder.py rank method score handling" | 1 | search_text "CrossEncoder.py" | — |
+| fortra__impacket-1636 | search_text "SOCKS server listens on all interfaces" | — | search_text "SOCKS server listens on all interfaces by default" | — |
+| locustio__locust-2976 | locagent_retrieve "client_listener method in MasterRunner class" | 1 | NO_CALL | — |
+| dask__dask-10796 | locagent_retrieve "cumsum axis" | 3 | 非法或失败（invalid_format） | — |
+| dask__dask-10750 | locagent_retrieve "set_index npartitions \"auto\"" | 1 | search_text "npartitions=\"auto\"" | — |
+| flet-dev__flet-4554 | locagent_retrieve "tool.poetry.dependencies private_package" | — | NO_CALL | — |
+| dask__dask-11491 | locagent_retrieve "map_blocks new_axis output shape" | 1 | NO_CALL | — |
+| DS4SD__docling-442 | locagent_retrieve "image placeholder location in docx parsing" | — | NO_CALL | — |
+| ultralytics__ultralytics-17810 | locagent_retrieve "segmentation training label generation" | — | NO_CALL | — |
+| fulcrumgenomics__prymer-99 | locagent_retrieve "OffTargetDetector._to_amplicons" | 1 | NO_CALL | — |
+| SYSTRAN__faster-whisper-1141 | locagent_retrieve "PR #856" | — | NO_CALL | — |
+| sqlfluff__sqlfluff-6554 | locagent_retrieve "RF01.py" | 1 | search_text "duckdb" | — |
+
 [40 条逐题结果](per-case.jsonl) · [评分前预测](predictions.jsonl) · [封存摘要](predictions.sha256) · [运行配置](run.json)
