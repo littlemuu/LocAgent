@@ -58,7 +58,7 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
         observe_progress=False, observe_repeats=False, context_budget=None, continuation=None,
         system=SYSTEM, guidance=None, workspace_digest=None):
     if guidance:
-        from repair_guidance import SCRATCH_NOTE, countdown, probe_key, STALL
+        from repair_guidance import SCRATCH_NOTE, LEGACY_SCRATCH_NOTE, countdown, probe_key, STALL
         system = SCRATCH_NOTE + "\n" + system
         if workspace_digest is None:
             from repair_memory import diff_fingerprint
@@ -156,6 +156,12 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
             remaining_hint()
         interaction = getattr(log, "interaction", None)
         while step < budget:
+            # Preserve the recorded input while consuming an already-paid pending reply.
+            # The first fresh request after a legacy checkpoint describes the restored shell.
+            if (guidance and not getattr(transport, "pending", None)
+                    and messages[0]["content"].startswith(LEGACY_SCRATCH_NOTE + "\n")):
+                updated = SCRATCH_NOTE + messages[0]["content"][len(LEGACY_SCRATCH_NOTE):]
+                messages[0] = dict(messages[0], content=updated)
             if interaction:
                 interaction.begin_round(messages, step + 1, replaying=bool(getattr(transport, "pending", None)))
             previously_clipped = len(ctx.clipped)
@@ -253,7 +259,7 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                 content = json.dumps(result, ensure_ascii=False)
                 event("tool", archive_id=ref, name=fn["name"], arguments=fn["arguments"], result=result)
                 if guidance and fn["name"] == "bash" and isinstance(result, dict) and "exit_code" in result:
-                    key = probe_key(args.get("command"))
+                    key = probe_key(args.get("command"), result.get("shell_cwd"))
                     if key:
                         probes.add(key)
                 if options.clip_immediately:
@@ -316,8 +322,10 @@ def run(task, transport, tools, budget, log, options=Options(), *, observe_edits
                         event("guard_feedback", content=feedback)
             if not done and step < budget:
                 if guidance:
-                    if guidance.observe(probes, current_digest()):
-                        remind("repair_stall", STALL, window=guidance.window, threshold=guidance.threshold)
+                    match = guidance.observe_match(probes, current_digest())
+                    if match:
+                        remind("repair_stall", STALL, window=guidance.window, threshold=guidance.threshold,
+                               pattern=match["pattern"], matching_rounds=[step + i for i in match["offsets"]])
                     remaining_hint()
                 if continuation:
                     if guidance:
