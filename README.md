@@ -1,13 +1,59 @@
 # LocAgent × OpenHands
 
-**最新状态（2026-11-18）**：冻结的 Verified holdout50 一次性 A/B/C 实验与审阅已完成。原始 resolved 为 A 21/50、B 20/50、C 20/50，三项预注册精确 McNemar / Holm p 均为 1；本轮未提供 C 更优的证据。供应商余额不足和 harness 日志/评分不一致均保留原结果，没有补跑或重新评分。
+## 项目导航
+
+- **上游原版**保存在 [`master` 分支](https://github.com/littlemuu/LocAgent/tree/master)。
+- **自研 harness** 的代码集中在 [locagent-harness/](locagent-harness/)，从[会话入口](locagent-harness/session.py)可追到[工具调用与修复循环](locagent-harness/loop.py)。
+- **项目级报告**位于 [docs/](docs/)，可从[报告索引](docs/REPORTS_INDEX.md)按实验阶段查阅。
+- **Harness 专题报告**位于 [locagent-harness/docs/](locagent-harness/docs/)，涵盖[上下文记忆](locagent-harness/docs/context-memory.md)和[可观测性](locagent-harness/docs/observability-report.md)。
+- **自研修复成绩**取自 Phase 6 的 50 道冻结题。按列加总可核验 R0 为 23/50、R1 为 25/50。[脱敏逐题表](locagent-harness/docs/phase6-holdout50.csv) · [冻结题单](freezes/holdout-v1/ids.txt)
+- **OpenHands 对照实验**归档于 [holdout50-final-run-20261117/](holdout50-final-run-20261117/)，A/B/C 三组结果见[最终报告](holdout50-final-run-20261117/delivery/FINAL_REPORT_ZH.md)。
+- **小模型检索评测**比较两个检查点在同一批 20 题上的开场查询和金标文件排名。[逐题对照](locagent-harness/paired_eval/pure-opening20-20261201/report.md)
+- **Dask 失败回放**展示如何从已有轨迹识别重复探查和工作目录错误。[离线分析](docs/dask-offline-replay.md)
+- **会话查看与恢复**可直接查看[会话列表、轮次与策略对比](locagent-harness/docs/session-viewer/report.md)和[中断恢复实录](locagent-harness/docs/resume-demo/report.md)。
+- **三分钟离线演示**用本地录像和六张截图展示人工审批、上下文压缩与断点续跑。[操作步骤](locagent-harness/docs/offline-demo-3min.md)
+
+## 核验自研 harness 的 25/50
+
+2026-11-24 的 Phase 6 在同一批 SWE-bench Verified 题上比较两种开场。R0 直接从题面开始，R1 在第一次请求前加入已封存的候选文件和函数。逐题表按冻结题单排序，只保留公开实例 ID 和两组官方报告里的 `resolved` 标志（1 为解决，0 为未解决）。两组都解决 19 题，仅 R0 解决 4 题，仅 R1 解决 6 题，两组均未解决 21 题。[逐题 CSV](locagent-harness/docs/phase6-holdout50.csv) · [冻结题单](freezes/holdout-v1/ids.txt)
+
+在仓库根目录执行下面的命令，应输出 `R0 23/50, R1 25/50`。
+
+```sh
+awk -F, 'NR > 1 {r0 += $2; r1 += $3} END {printf "R0 %d/%d, R1 %d/%d\n", r0, NR-1, r1, NR-1}' locagent-harness/docs/phase6-holdout50.csv
+```
+
+## OpenHands 对照实验（2026-11-18）
+
+冻结的 Verified holdout50 一次性 A/B/C 实验与审阅已完成。原始 resolved 为 A 21/50、B 20/50、C 20/50，三项预注册精确 McNemar / Holm p 均为 1；本轮未提供 C 更优的证据。供应商余额不足和 harness 日志/评分不一致均保留原结果，没有补跑或重新评分。
 
 - [最终实验报告](holdout50-final-run-20261117/delivery/FINAL_REPORT_ZH.md)
 - [150 组逐题结果](holdout50-final-run-20261117/delivery/ABC-per-task.csv)
 - [预注册口径](holdout50-final-run-20261117/PREREGISTRATION_ZH.md)
 - [GitHub 代码快照范围与复现边界](docs/GITHUB_SNAPSHOT_ZH.md)
 
-本分支以原 LocAgent 的 `master` 为父提交，保留其源码、许可证和历史，并加入本地 OpenHands 项目的代码、测试、各版本冻结副本与实验脚本。原默认分支不变。历史实验授权已消费；仓库中保留授权记录不代表允许再次运行付费实验。
+本分支继承原 LocAgent 的 `master` 历史、源码和许可证，并汇集本地 OpenHands 项目的代码、测试、各版本冻结副本与实验脚本。历史实验授权已消费；仓库中保留授权记录不代表允许再次运行付费实验。
+
+## 在本机工作树复跑离线 pytest
+
+以下命令在统一分支的工作树根目录执行，复用主工作树已有的 Python 环境、Loc-Bench 冻结题面、源码、评分器和 tokenizer。首次运行会为缺少的资产创建本地符号链接。原生隔离用例需要 macOS 的 `sandbox-exec` 或 Linux 的 `bwrap`。
+
+```sh
+assets=$(git worktree list --porcelain | sed -n '1s/^worktree //p')
+mkdir -p locagent-harness/runs
+for asset_path in benchmarks locbench-task-independent-20261118 locbench-localization-preflight-20261118 locagent-harness/runs/tokenizer-flash-1017; do
+  if [ -d "$assets/$asset_path" ] && [ ! -e "$asset_path" ]; then
+    ln -s "$assets/$asset_path" "$asset_path"
+  fi
+done
+export HF_HUB_OFFLINE=1 HF_DATASETS_OFFLINE=1 DO_NOT_TRACK=1 LITELLM_LOCAL_MODEL_COST_MAP=True
+export PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 PAIRED_EVAL_ASSET_ROOT="$assets"
+"$assets/.venv/bin/python" -B -m pytest -p no:cacheprovider -q locagent-harness/test_*.py
+PYTHONPATH="$PWD/runtime" V8_LEGACY_ROOT="$PWD/vendor/legacy" V8_RETRIEVAL_PYTHON="$assets/.venv/bin/python" \
+  "$assets/.venv/bin/python" -B -m pytest -p no:cacheprovider -q tests
+```
+
+本次合并回归中，以上两组分别通过 285 项和 48 项。另用主工作树保存的验收用例与冻结数据测试合并后的代码，Phase 6/7 通过 15 项，Phase 8 CPU 通过 26 项。
 
 ## 终端交互
 
